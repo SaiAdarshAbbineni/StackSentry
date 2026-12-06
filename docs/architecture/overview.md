@@ -1,0 +1,23 @@
+# Architecture overview
+
+StackSentry will analyze repositories locally. The architecture is constrained to a modular monolith in a pnpm monorepo, with explicit module boundaries and no required cloud services or separately deployed analysis components. TypeScript is the proposed primary language. JavaScript and TypeScript repositories are the initial analysis targets.
+
+## Proposed analysis flow
+
+1. Repository Discovery inventories files and identifies relevant repository boundaries.
+2. Static Analysis parses supported source and extracts relationships with source locations where available.
+3. Architecture Graph builds a model of components and their relationships.
+4. Diagnostics evaluates deterministic rules against that model and associates each finding with supporting evidence.
+5. The CLI presents findings. A Persistence Layer can store graph and diagnostic results locally once storage requirements are defined.
+
+Proposed module contracts would carry typed records across these boundaries. A finding could carry the rule identifier, affected components, and source references. A source reference could include the repository-relative path and a line or range. The graph and finding schemas, parser, storage technology, and package layout remain open.
+
+## Longer-term components
+
+The Architecture Visualization Dashboard would present the graph and its findings. The AI Reasoning Engine would build on deterministic findings. The Runtime Intelligence Engine would incorporate authorized runtime observations. The Controlled Remediation Engine would support authorized changes. These components are planned.
+
+## Trust boundary
+
+Analyze repository files and configuration as untrusted data. Read and parse inputs without running repository code, scripts, plugins, or configuration that loads as executable code. Any execution of analyzed repository code requires authorization.
+
+See the [product scope](../specifications/product-scope.md) and [ADR process](../adr/README.md).

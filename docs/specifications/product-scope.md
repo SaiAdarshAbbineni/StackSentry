@@ -1,0 +1,20 @@
+# Product scope
+
+StackSentry aims to help engineers understand application structure and investigate cross-component inconsistencies with evidence they can inspect in the source repository.
+
+## Proposed initial scope
+
+- Analyze local JavaScript and TypeScript repositories through static inspection.
+- Discover repository structure and extract supported source relationships into an architecture graph.
+- Evaluate deterministic rules and report evidence-backed findings. Represent unresolved relationships explicitly where they affect a finding.
+- Present results through a proposed local CLI. Define the initial rule set and supported repository layouts before implementation.
+
+## Longer-term scope
+
+Local persistence and an architecture visualization dashboard would make results available for later inspection. AI reasoning follows deterministic diagnostics. Runtime intelligence and controlled remediation are later capabilities that require explicit authorization for any execution of analyzed repository code.
+
+## Operating constraints
+
+The product is local-first and uses a modular monolith with explicit module boundaries in a pnpm monorepo. TypeScript is the proposed primary language. Initial work excludes required cloud services, independently deployed analysis services, AI reasoning, runtime instrumentation, and automated remediation. Treat all analyzed repository contents as untrusted data.
+
+All capabilities described here are planned. See the [architecture overview](../architecture/overview.md) and [project status](../engineering/project-status.md).
