@@ -1,1 +1,22 @@
 export const workspaceName: string = "@stacksentry/core";
+export { scanRepository } from "./scan.js";
+export type {
+  ScanOptions,
+  ScanProgress,
+  ScanReport,
+  ScanStage,
+  StageResult,
+} from "./scan.js";
+export { analyzeRepositoryProfile } from "./static-analysis.js";
+export type { StaticAnalysisResult } from "@stacksentry/static-analysis";
+export { profileRepository } from "./repository-profile.js";
+export type { RepositoryProfile } from "./repository-profile.js";
+export { readRepositoryText } from "./safe-reader.js";
+export type { TextReadResult } from "./safe-reader.js";
+export { discoverRepository, DiscoveryError } from "@stacksentry/discovery";
+export type {
+  DiscoveryFile,
+  DiscoveryOptions,
+  DiscoveryResult,
+  DiscoveryWarning,
+} from "@stacksentry/discovery";

@@ -3,6 +3,11 @@
 Use this directory to record architectural decisions and the reasoning behind them.
 
 - [ADR 0001. TypeScript workspace and module boundaries](0001-typescript-workspace.md) is proposed.
+- [ADR 0002. CLI command routing](0002-cli-command-routing.md) is proposed.
+- [ADR 0003. Repository discovery boundary](0003-repository-discovery-boundary.md) is accepted for its listed decisions. Hardening and Linux verification remain open.
+- [ADR 0004. Repository intelligence and scoped text reads](0004-repository-intelligence.md) is proposed.
+- [ADR 0005. Isolated TypeScript source analysis](0005-static-analysis-boundary.md) is proposed.
+- [ADR 0006. Graph and diagnostic evidence contracts](0006-graph-and-diagnostic-evidence.md) is proposed.
 
 ## Proposed convention
 

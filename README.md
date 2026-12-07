@@ -16,6 +16,6 @@ StackSentry will operate locally as a modular monolith in a pnpm monorepo. TypeS
 
 ## Development status
 
-The repository has a TypeScript workspace foundation. All product capabilities are planned. See the [project status](docs/engineering/project-status.md), [product scope](docs/specifications/product-scope.md), [architecture overview](docs/architecture/overview.md), and [development workflow](docs/engineering/development-workflow.md).
+The CLI discovers and profiles repositories, extracts JavaScript and TypeScript source evidence, builds a dependency graph, and reports deterministic findings. Run `pnpm cli scan .` for a summary, `pnpm cli scan . --format json` for the full report, or `pnpm cli graph .` and `pnpm cli diagnose .` for focused results. See the [analysis pipeline](docs/architecture/analysis-pipeline.md), [project status](docs/engineering/project-status.md), and [development workflow](docs/engineering/development-workflow.md).
 
 License selection is pending.

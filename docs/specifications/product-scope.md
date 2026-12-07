@@ -17,4 +17,4 @@ Local persistence and an architecture visualization dashboard would make results
 
 The product is local-first and uses a modular monolith with explicit module boundaries in a pnpm monorepo. TypeScript is the proposed primary language. Initial work excludes required cloud services, independently deployed analysis services, AI reasoning, runtime instrumentation, and automated remediation. Treat all analyzed repository contents as untrusted data.
 
-All capabilities described here are planned. See the [architecture overview](../architecture/overview.md) and [project status](../engineering/project-status.md).
+The CLI supports repository profiling, bounded JavaScript and TypeScript analysis, an in-memory relationship graph, and deterministic findings. Findings describe observed static evidence and its limitations. See the [analysis pipeline](../architecture/analysis-pipeline.md) and [project status](../engineering/project-status.md) for supported behavior.

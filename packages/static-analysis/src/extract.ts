@@ -1,0 +1,522 @@
+import ts from "typescript";
+import type { ImportReference, SourceEvidence, SourceModule } from "./types.js";
+
+const methods = new Set([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+]);
+type Evidence = (
+  node: ts.Node,
+  category: SourceEvidence["category"],
+) => SourceEvidence;
+type Resolve = (
+  file: string,
+  specifier: string | null,
+) => ImportReference["resolution"];
+
+function nameOf(node: ts.Node | undefined): string | null {
+  return node &&
+    ts.isIdentifier(node) &&
+    /^[\p{L}\p{N}_$]{1,128}$/u.test(node.text)
+    ? node.text
+    : null;
+}
+
+function textOf(node: ts.Node | undefined): string | null {
+  return node && ts.isStringLiteralLike(node) ? node.text : null;
+}
+
+function safeSpecifier(node: ts.Node | undefined): string | null {
+  const text = textOf(node);
+  return text &&
+    /^(?:node:)?[\w@#./-]{1,300}$/u.test(text) &&
+    !text.startsWith("/")
+    ? text
+    : null;
+}
+
+function routePath(text: string | null): string | null {
+  return text && /^\/(?!\/)[\w./:*~-]{0,399}$/u.test(text) ? text : null;
+}
+
+function endpoint(
+  text: string | null,
+): { path: string; origin: string | null } | null {
+  const local = routePath(text);
+  if (local) return { path: local, origin: null };
+  if (!text || !/^https?:\/\//iu.test(text) || text.length > 500) return null;
+  try {
+    const url = new URL(text);
+    const path = routePath(url.pathname);
+    return path && !url.username && !url.password && !url.search && !url.hash
+      ? { origin: url.origin, path }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function importBindings(
+  node: ts.ImportDeclaration,
+): ImportReference["bindings"] {
+  const clause = node.importClause;
+  const bindings: ImportReference["bindings"] = [];
+  if (!clause) return bindings;
+  const defaultName = nameOf(clause.name);
+  if (defaultName)
+    bindings.push({
+      imported: "default",
+      local: defaultName,
+      typeOnly: clause.isTypeOnly,
+    });
+  const list = clause.namedBindings;
+  if (list && ts.isNamespaceImport(list)) {
+    const local = nameOf(list.name);
+    if (local)
+      bindings.push({ imported: "*", local, typeOnly: clause.isTypeOnly });
+  } else if (list) {
+    for (const element of list.elements) {
+      const imported = nameOf(element.propertyName ?? element.name);
+      const local = nameOf(element.name);
+      if (imported && local)
+        bindings.push({
+          imported,
+          local,
+          typeOnly: clause.isTypeOnly || element.isTypeOnly,
+        });
+    }
+  }
+  return bindings;
+}
+
+function topLevelVariable(
+  node: ts.VariableDeclaration,
+  source: ts.SourceFile,
+): ts.VariableStatement | null {
+  const parent = node.parent.parent;
+  return ts.isVariableStatement(parent) && parent.parent === source
+    ? parent
+    : null;
+}
+
+function objectProperty(
+  node: ts.Node | undefined,
+  key: string,
+): ts.Expression | undefined {
+  if (!node || !ts.isObjectLiteralExpression(node)) return undefined;
+  const properties = node.properties;
+  if (
+    properties.some(
+      (property) =>
+        !ts.isPropertyAssignment(property) ||
+        ts.isComputedPropertyName(property.name),
+    )
+  )
+    return undefined;
+  const matches = properties.filter(
+    (property) =>
+      ts.isPropertyAssignment(property) &&
+      (nameOf(property.name) ?? textOf(property.name)) === key,
+  );
+  const property = matches[0];
+  return matches.length === 1 && property && ts.isPropertyAssignment(property)
+    ? property.initializer
+    : undefined;
+}
+
+export function extract(
+  source: ts.SourceFile,
+  nodes: readonly ts.Node[],
+  resolve: Resolve,
+): SourceModule {
+  const result: SourceModule = {
+    path: source.fileName,
+    declarationFile: source.isDeclarationFile,
+    imports: [],
+    exports: [],
+    declarations: [],
+    server: [],
+    clients: [],
+    configuration: [],
+  };
+  const evidence: Evidence = (node, category) => {
+    const start = source.getLineAndCharacterOfPosition(node.getStart(source));
+    const end = source.getLineAndCharacterOfPosition(node.getEnd());
+    return {
+      file: source.fileName,
+      start: { line: start.line + 1, column: start.character + 1 },
+      end: { line: end.line + 1, column: end.character + 1 },
+      category,
+      method: "typescript-ast",
+    };
+  };
+  const bindingCounts = new Map<string, number>();
+  for (const node of nodes) {
+    if (
+      ts.isVariableDeclaration(node) ||
+      ts.isParameter(node) ||
+      ts.isBindingElement(node) ||
+      ts.isFunctionDeclaration(node) ||
+      ts.isFunctionExpression(node) ||
+      ts.isClassDeclaration(node) ||
+      ts.isClassExpression(node) ||
+      ts.isImportClause(node) ||
+      ts.isNamespaceImport(node) ||
+      ts.isImportSpecifier(node)
+    ) {
+      const name = nameOf(node.name);
+      if (name) bindingCounts.set(name, (bindingCounts.get(name) ?? 0) + 1);
+    }
+  }
+  const unique = (name: string) => bindingCounts.get(name) === 1;
+  const unbound = (name: string) => !bindingCounts.has(name);
+  const express = new Map<string, "application" | "router">();
+  const axios = new Set<string>();
+  const servers = new Map<string, "application" | "router">();
+  for (const node of source.statements) {
+    if (ts.isImportDeclaration(node)) {
+      const target = safeSpecifier(node.moduleSpecifier);
+      for (const binding of importBindings(node)) {
+        if (binding.typeOnly || !unique(binding.local)) continue;
+        if (target === "express" && binding.imported === "default")
+          express.set(binding.local, "application");
+        if (target === "express" && binding.imported === "Router")
+          express.set(binding.local, "router");
+        if (target === "axios" && binding.imported === "default")
+          axios.add(binding.local);
+      }
+    }
+    if (
+      ts.isVariableStatement(node) &&
+      (node.declarationList.flags & ts.NodeFlags.Const) !== 0
+    ) {
+      for (const declaration of node.declarationList.declarations) {
+        const name = nameOf(declaration.name);
+        const call = declaration.initializer;
+        if (!name || !unique(name) || !call || !ts.isCallExpression(call))
+          continue;
+        const direct = nameOf(call.expression);
+        if (
+          direct === "require" &&
+          unbound(direct) &&
+          textOf(call.arguments[0]) === "express"
+        ) {
+          express.set(name, "application");
+          continue;
+        }
+        let kind = direct ? express.get(direct) : undefined;
+        if (
+          ts.isPropertyAccessExpression(call.expression) &&
+          call.expression.name.text === "Router" &&
+          express.get(nameOf(call.expression.expression) ?? "") ===
+            "application"
+        )
+          kind = "router";
+        if (kind && !source.isDeclarationFile) {
+          servers.set(name, kind);
+          result.server.push({
+            kind,
+            binding: name,
+            evidence: evidence(declaration, "server"),
+          });
+        }
+      }
+    }
+  }
+
+  function addImport(
+    node: ts.Node,
+    kind: ImportReference["kind"],
+    value: ts.Node | undefined,
+    typeOnly: boolean,
+    bindings: ImportReference["bindings"] = [],
+  ): void {
+    const specifier = safeSpecifier(value);
+    result.imports.push({
+      kind,
+      specifier,
+      typeOnly,
+      bindings,
+      resolution: resolve(source.fileName, specifier),
+      evidence: evidence(node, "import"),
+    });
+  }
+
+  for (const node of nodes) {
+    if (ts.isImportDeclaration(node)) {
+      const bindings = importBindings(node);
+      addImport(
+        node,
+        "static",
+        node.moduleSpecifier,
+        (node.importClause?.isTypeOnly ?? false) ||
+          (bindings.length !== 0 &&
+            bindings.every((binding) => binding.typeOnly)),
+        bindings,
+      );
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference)
+    ) {
+      const local = nameOf(node.name);
+      addImport(
+        node,
+        "require",
+        node.moduleReference.expression,
+        node.isTypeOnly,
+        local ? [{ imported: "*", local, typeOnly: node.isTypeOnly }] : [],
+      );
+    } else if (ts.isExportDeclaration(node)) {
+      const clause = node.exportClause;
+      const typeOnly =
+        node.isTypeOnly ||
+        Boolean(
+          clause &&
+          ts.isNamedExports(clause) &&
+          clause.elements.length > 0 &&
+          clause.elements.every((element) => element.isTypeOnly),
+        );
+      if (node.moduleSpecifier)
+        addImport(node, "re-export", node.moduleSpecifier, typeOnly);
+      const kind = node.moduleSpecifier ? "re-export" : "named";
+      if (clause && ts.isNamedExports(clause)) {
+        for (const element of clause.elements) {
+          const name = nameOf(element.name);
+          if (name)
+            result.exports.push({
+              name,
+              kind,
+              typeOnly: node.isTypeOnly || element.isTypeOnly,
+              evidence: evidence(element, "export"),
+            });
+        }
+      } else {
+        const name = clause ? nameOf(clause.name) : "*";
+        if (name)
+          result.exports.push({
+            name,
+            kind,
+            typeOnly,
+            evidence: evidence(node, "export"),
+          });
+      }
+    } else if (ts.isExportAssignment(node)) {
+      result.exports.push({
+        name: "default",
+        kind: node.isExportEquals ? "commonjs" : "default",
+        typeOnly: false,
+        evidence: evidence(node, "export"),
+      });
+    } else if (ts.isCallExpression(node)) {
+      const direct = nameOf(node.expression);
+      if (node.expression.kind === ts.SyntaxKind.ImportKeyword)
+        addImport(node, "dynamic", node.arguments[0], false);
+      if (direct === "require" && unbound(direct))
+        addImport(node, "require", node.arguments[0], false);
+      if (!source.isDeclarationFile && direct === "fetch" && unbound(direct)) {
+        const target = endpoint(textOf(node.arguments[0]));
+        const method =
+          node.arguments.length === 1
+            ? "GET"
+            : (textOf(
+                objectProperty(node.arguments[1], "method"),
+              )?.toUpperCase() ?? null);
+        if (target)
+          result.clients.push({
+            client: "fetch",
+            ...target,
+            method: method && methods.has(method) ? method : null,
+            evidence: evidence(node, "client"),
+          });
+      }
+      if (
+        !source.isDeclarationFile &&
+        ts.isPropertyAccessExpression(node.expression)
+      ) {
+        const receiver = nameOf(node.expression.expression);
+        const member = node.expression.name.text;
+        const method = member.toUpperCase();
+        if (receiver && servers.has(receiver)) {
+          const route = routePath(textOf(node.arguments[0]));
+          const router = nameOf(node.arguments[1]);
+          if (methods.has(method) && route && node.arguments.length >= 2) {
+            result.server.push({
+              kind: "route",
+              binding: receiver,
+              method,
+              path: route,
+              evidence: evidence(node, "server"),
+            });
+          } else if (
+            member === "use" &&
+            route &&
+            router &&
+            servers.get(router) === "router"
+          ) {
+            result.server.push({
+              kind: "mount",
+              binding: receiver,
+              path: route,
+              router,
+              evidence: evidence(node, "server"),
+            });
+          } else if (
+            methods.has(method) ||
+            member === "use" ||
+            member === "all" ||
+            member === "route"
+          ) {
+            result.server.push({
+              kind: "unresolved-routing",
+              binding: receiver,
+              evidence: evidence(node, "server"),
+            });
+          } else if (
+            member === "listen" &&
+            servers.get(receiver) === "application"
+          ) {
+            const argument = node.arguments[0];
+            const port =
+              argument && ts.isNumericLiteral(argument)
+                ? Number(argument.text)
+                : 0;
+            if (Number.isInteger(port) && port > 0 && port <= 65535) {
+              result.configuration.push({
+                kind: "listen-port",
+                binding: receiver,
+                port,
+                evidence: evidence(node, "configuration"),
+              });
+            }
+          }
+        }
+        if (receiver && axios.has(receiver)) {
+          const target = endpoint(textOf(node.arguments[0]));
+          if (methods.has(method) && target)
+            result.clients.push({
+              client: "axios",
+              method,
+              ...target,
+              evidence: evidence(node, "client"),
+            });
+          if (member === "create") {
+            const base = endpoint(
+              textOf(objectProperty(node.arguments[0], "baseURL")),
+            );
+            if (base?.origin)
+              result.configuration.push({
+                kind: "base-url",
+                origin: base.origin,
+                evidence: evidence(node, "configuration"),
+              });
+          }
+        }
+      }
+    } else if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isPropertyAccessExpression(node.left)
+    ) {
+      const left = node.left;
+      const bare = nameOf(left.expression);
+      const moduleExports =
+        ts.isPropertyAccessExpression(left.expression) &&
+        nameOf(left.expression.expression) === "module" &&
+        left.expression.name.text === "exports" &&
+        unbound("module");
+      if (
+        (bare === "exports" && unbound("exports")) ||
+        moduleExports ||
+        (bare === "module" && left.name.text === "exports" && unbound("module"))
+      ) {
+        const name = bare === "module" ? "default" : nameOf(left.name);
+        if (name)
+          result.exports.push({
+            name,
+            kind: "commonjs",
+            typeOnly: false,
+            evidence: evidence(node, "export"),
+          });
+      }
+    }
+
+    if (
+      !source.isDeclarationFile &&
+      (ts.isPropertyAccessExpression(node) ||
+        ts.isElementAccessExpression(node)) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      nameOf(node.expression.expression) === "process" &&
+      node.expression.name.text === "env" &&
+      unbound("process")
+    ) {
+      const name = ts.isPropertyAccessExpression(node)
+        ? nameOf(node.name)
+        : textOf(node.argumentExpression);
+      if (name && /^[A-Za-z_][\w]{0,127}$/u.test(name))
+        result.configuration.push({
+          kind: "environment",
+          name,
+          evidence: evidence(node, "configuration"),
+        });
+    }
+
+    const kind = ts.isFunctionDeclaration(node)
+      ? "function"
+      : ts.isClassDeclaration(node)
+        ? "class"
+        : ts.isInterfaceDeclaration(node)
+          ? "interface"
+          : ts.isTypeAliasDeclaration(node)
+            ? "type"
+            : ts.isVariableDeclaration(node)
+              ? "variable"
+              : ts.isMethodDeclaration(node)
+                ? "method"
+                : null;
+    if (kind) {
+      const named = node as ts.NamedDeclaration;
+      const modifierNode = ts.isVariableDeclaration(node)
+        ? topLevelVariable(node, source)
+        : node;
+      if (
+        !modifierNode ||
+        (modifierNode.parent !== source &&
+          !(kind === "method" && modifierNode.parent.parent === source))
+      )
+        continue;
+      const modifiers = ts.canHaveModifiers(modifierNode)
+        ? ts.getModifiers(modifierNode)
+        : undefined;
+      const exported =
+        modifiers?.some(
+          (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
+        ) ?? false;
+      const defaultExport =
+        modifiers?.some(
+          (modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword,
+        ) ?? false;
+      const name = nameOf(named.name);
+      if (name)
+        result.declarations.push({
+          name,
+          kind,
+          exported,
+          evidence: evidence(node, "declaration"),
+        });
+      if (exported && (defaultExport || name)) {
+        result.exports.push({
+          name: defaultExport ? "default" : (name ?? "default"),
+          kind: defaultExport ? "default" : "named",
+          typeOnly: kind === "interface" || kind === "type",
+          evidence: evidence(node, "export"),
+        });
+      }
+    }
+  }
+  return result;
+}

@@ -215,8 +215,50 @@ importers:
       '@stacksentry/core':
         specifier: workspace:*
         version: link:../../packages/core
+      commander:
+        specifier: 15.1.0
+        version: 15.1.0
 
-  packages/core: {}
+  packages/core:
+    dependencies:
+      '@stacksentry/diagnostics':
+        specifier: workspace:*
+        version: link:../diagnostics
+      '@stacksentry/discovery':
+        specifier: workspace:*
+        version: link:../discovery
+      '@stacksentry/graph':
+        specifier: workspace:*
+        version: link:../graph
+      '@stacksentry/static-analysis':
+        specifier: workspace:*
+        version: link:../static-analysis
+      ignore:
+        specifier: 7.0.17
+        version: 7.0.17
+
+  packages/diagnostics:
+    dependencies:
+      '@stacksentry/graph':
+        specifier: workspace:*
+        version: link:../graph
+      '@stacksentry/static-analysis':
+        specifier: workspace:*
+        version: link:../static-analysis
+
+  packages/discovery: {}
+
+  packages/graph:
+    dependencies:
+      '@stacksentry/static-analysis':
+        specifier: workspace:*
+        version: link:../static-analysis
+
+  packages/static-analysis:
+    dependencies:
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
 
 packages:
 
@@ -572,6 +614,10 @@ packages:
   chai@6.3.0:
     resolution: {integrity: sha512-XWAtwJ6OHO+tj0EKCs0Y2UamnyOxseZWltU4x2U2wh8g4AigdjwvtUjvLP2tqkA/avxHEtzxNaqGq/YGNwckKg==}
     engines: {node: '>=18'}
+
+  commander@15.1.0:
+    resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
+    engines: {node: '>=22.12.0'}
 
   cross-spawn@7.1.2:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
@@ -1391,6 +1437,8 @@ snapshots:
       qified: 0.10.1
 
   chai@6.3.0: {}
+
+  commander@15.1.0: {}
 
   cross-spawn@7.1.2:
     dependencies:

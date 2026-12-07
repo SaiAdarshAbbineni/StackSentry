@@ -3,13 +3,6 @@ import { realpathSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { workspaceName } from "@stacksentry/core";
-import { workspaceDependency } from "../src/index.js";
-
-test("CLI exposes the workspace name supplied by core", () => {
-  expect(workspaceDependency).toBe(workspaceName);
-});
-
 test("Node resolves the CLI's core dependency to the public JavaScript export", () => {
   const cliDirectory = fileURLToPath(new URL("../", import.meta.url));
   const coreDirectory = fileURLToPath(

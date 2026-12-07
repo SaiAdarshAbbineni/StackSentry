@@ -12,5 +12,12 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --emitDeclarationOnly"
+  },
+  "dependencies": {
+    "@stacksentry/diagnostics": "workspace:*",
+    "@stacksentry/discovery": "workspace:*",
+    "@stacksentry/graph": "workspace:*",
+    "@stacksentry/static-analysis": "workspace:*",
+    "ignore": "7.0.17"
   }
 }

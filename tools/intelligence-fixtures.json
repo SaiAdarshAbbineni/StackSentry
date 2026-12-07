@@ -1,0 +1,27 @@
+{
+  "valid": {
+    "package.json": "{\"name\":\"valid-fixture\",\"type\":\"module\"}",
+    "src/main.ts": "import { value } from './value.js'; export const result = value;",
+    "src/value.ts": "export const value = 1;"
+  },
+  "broken": {
+    "src/main.ts": "import './missing.js'; import './cycle.js';",
+    "src/cycle.ts": "import './main.js';"
+  },
+  "monorepo": {
+    "package.json": "{\"name\":\"monorepo-fixture\",\"workspaces\":[\"packages/*\"]}",
+    "packages/a/package.json": "{\"name\":\"@fixture/a\",\"dependencies\":{\"@fixture/b\":\"workspace:*\"}}",
+    "packages/b/package.json": "{\"name\":\"@fixture/b\",\"dependencies\":{\"@fixture/a\":\"workspace:*\"}}",
+    "packages/a/index.ts": "import '@fixture/b';",
+    "packages/b/index.ts": "import '@fixture/a';"
+  },
+  "fullStack": {
+    "package.json": "{\"name\":\"full-stack-fixture\",\"workspaces\":[\"apps/*\",\"packages/*\"]}",
+    "apps/frontend/package.json": "{\"name\":\"@fixture/frontend\",\"dependencies\":{\"react\":\"^19.0.0\"}}",
+    "apps/frontend/main.tsx": "import { value } from '@fixture/shared'; fetch('http://localhost:3000/api/users', { method: 'POST' }); fetch('http://localhost:3000/api/absent'); export const View = () => <span>{value}</span>;",
+    "apps/backend/package.json": "{\"name\":\"@fixture/backend\",\"dependencies\":{\"express\":\"^5.0.0\",\"@fixture/shared\":\"workspace:*\"}}",
+    "apps/backend/server.ts": "import express from 'express'; import { value } from '@fixture/shared'; const app = express(); const router = express.Router(); router.get('/users', (_req, res) => res.json(value)); app.use('/api', router); app.listen(3000);",
+    "packages/shared/package.json": "{\"name\":\"@fixture/shared\"}",
+    "packages/shared/index.ts": "export const value = 1;"
+  }
+}

@@ -27,19 +27,19 @@ The lockfile records resolved dependencies, integrity data, and local workspace 
 
 ## How the workspace fits together
 
-- The root `package.json` defines the shared compiler dependency, package manager pin, Node.js range, and verification scripts. Each workspace manifest defines its package name, module format, scripts, and dependencies. All three manifests use `private: true` to prevent publication.
-- `pnpm-workspace.yaml` lists the CLI and core package directories. The CLI's `workspace:*` dependency tells pnpm to link the local core package and fail if it cannot find it. Core has no dependency on the CLI.
+- The root `package.json` defines the shared compiler dependency, package manager pin, Node.js range, and verification scripts. Each workspace manifest defines its package name, module format, scripts, and dependencies. All manifests use `private: true` to prevent publication.
+- `pnpm-workspace.yaml` lists CLI, core, and discovery. The `workspace:*` declarations link CLI to core and core to discovery.
 - Each package's `tsconfig.json` extends `tsconfig.base.json`. The base enables strict checking, includes `undefined` for potentially missing indexed values, and distinguishes missing optional properties from explicit `undefined`. Package configs define their own input and output directories.
 - `NodeNext` models Node's module resolution, including package exports. Each workspace declares ESM through `type: module`. Core's export maps TypeScript to its declarations and Node to its compiled JavaScript. Use explicit `.js` extensions for relative imports that will appear in emitted JavaScript.
-- `pnpm build` runs workspace builds in dependency order so that core emits JavaScript and declarations before the CLI compiles. `pnpm typecheck` checks core while emitting declarations, then checks the CLI without emitting files. Both commands work without an earlier build. Only build produces runnable JavaScript.
+- `pnpm build` compiles discovery, core, and CLI in dependency order. `pnpm typecheck` emits declarations for discovery and core, then checks the CLI and tests without emitting JavaScript.
 
 See the [proposed workspace ADR](../adr/0001-typescript-workspace.md) for the rationale and trade-offs.
 
 ## Linting, formatting, and type checking
 
-- `pnpm lint` reports code issues. The shared ESLint flat config applies the typescript-eslint recommended type-checked rules to CLI and core source and tests. Its project service reads the nearest strict TypeScript configuration. The script first checks core and emits its declarations so ESLint can resolve the CLI's import on a clean checkout.
+- `pnpm lint` reports code issues. The shared ESLint flat config applies the typescript-eslint recommended type-checked rules to workspace source and tests. Its project service reads the nearest strict TypeScript configuration. The script first emits discovery and core declarations so ESLint can resolve the CLI's import on a clean checkout.
 - `pnpm format:check` reports formatting differences. Prettier owns layout and uses its defaults while preserving each file's existing line-ending style. It reads the root Git ignore rules for dependencies, generated output, coverage, and temporary files. The Prettier ignore file also excludes the pnpm-managed lockfile. ESLint has its own global exclusions and uses no formatting rules.
-- `pnpm typecheck` checks the TypeScript contracts across both packages. It produces core declarations for the CLI check. Lint can use those types to identify additional issues, such as a promise whose rejection is left unhandled.
+- `pnpm typecheck` checks the TypeScript contracts across the workspace. It produces discovery and core declarations for the CLI check. Lint can use those types to identify additional issues, such as a promise whose rejection is left unhandled.
 - `pnpm lint:fix` applies ESLint's available automatic fixes. `pnpm format` rewrites supported files in Prettier's style. Review the resulting diff and rerun the checks. The check commands leave source files untouched.
 
 The rules flag unused variables, explicit `any`, unsafe use of `any`, and floating or misused promises. Use `unknown` with a type check when a value is genuinely unknown. Await, return, or explicitly handle a promise's result or rejection. Use `import type` when the import is only needed for type checking.
@@ -49,15 +49,41 @@ Linting and formatting use three exact-pinned root development dependencies. ESL
 ## Automated tests
 
 - `pnpm test` runs the suites once and exits with a failure status if a test fails. `pnpm test:watch` reruns relevant tests as files change. `pnpm test:coverage` runs once and writes a terminal summary and an HTML report under `coverage/`.
-- Vitest discovers `*.test.ts` under `apps/cli/test` and `packages/core/test` and runs them in Node.js. The production build only includes source. Each test directory has a strict, no-emit TypeScript config checked by `pnpm typecheck`. Vitest transforms TypeScript to run it, so keep the separate compiler check.
-- Source tests use a Vitest-only alias from `@stacksentry/core` to its current TypeScript entry point and can run without a build. A separate integration test asks native Node to resolve the original package specifier through the pnpm link and package export. It checks the target without loading a built file. Running compiled JavaScript still requires `pnpm build`.
+- Vitest discovers `*.test.ts` under each workspace's `test` directory and runs them in Node.js. The production build only includes source. Each test directory has a strict, no-emit TypeScript config checked by `pnpm typecheck`. Vitest transforms TypeScript to run it, so keep the separate compiler check.
+- Source tests use Vitest-only aliases from core and discovery package names to their TypeScript entry points. The executable test builds the package chain into a temporary workspace and invokes it through native Node, independent of previous builds.
 - Vitest runs the tests, Vite supplies the required transform and resolution layer, and the matching `@vitest/coverage-v8` package collects Node's V8 coverage. `@types/node` provides Node 22 type declarations for the tests. The root pins all four versions.
 
-Unit tests exercise one piece of behavior, such as a core function. Integration tests exercise boundaries, such as a CLI import from core. End-to-end tests exercise a complete user workflow, such as invoking the future CLI on a fixture and checking its exit code and output. The current smoke tests cover the workspace contracts. Full CLI workflows are planned.
+Unit tests exercise one piece of behavior, such as a core function. Integration tests exercise boundaries, such as a CLI import from core. End-to-end tests exercise a complete user workflow, such as invoking the compiled CLI on a fixture and checking its exit code and output. The current executable test exercises a complete discovery request against a fixture.
 
 Use Arrange, Act, Assert. Arrange the inputs and expected result, act by invoking the behavior, then assert what a caller can observe. A fixture is a small, controlled input shared or stored alongside tests. Future diagnostic rule tests should use deterministic fixture repositories with a positive case, a similar clean case, and relevant edge cases such as unresolved inputs. Assert the rule identifier, affected components, and source evidence. Inspect fixture files as data and keep tests independent of network services and untrusted code execution.
 
 Coverage reports the percentage of executable statements, source lines, functions, and decision branches reached. It includes workspace production TypeScript and excludes tests, declarations, generated files, and dependencies. Coverage records execution and does not measure assertion quality. There is no global threshold.
+
+## Develop and run the CLI
+
+```sh
+pnpm cli --help
+pnpm cli --version
+pnpm cli scan --help
+pnpm cli scan "./path with spaces"
+pnpm cli scan . --format json
+pnpm cli graph . --format json
+pnpm cli diagnose .
+```
+
+`pnpm cli` compiles the CLI and its workspace dependencies before invoking it. After building, use `node apps/cli/dist/index.js --help` to invoke it directly. The private CLI package's `bin` field maps the command name `stacksentry` to that compiled file for package-manager linking. Its first line is a shebang, `#!/usr/bin/env node`, which selects Node when directly launching an executable file on Unix. Windows package-manager shims launch the file through Node.
+
+Node's `process.argv` starts with the Node executable and entry file. The entry point passes the remaining arguments and the CLI package manifest's version to the router. Commander matches a registered command and validates its options and arguments before dispatch. Help and version go to stdout. Usage errors and operational failures go to stderr. The entry point sets `process.exitCode` to let buffered output flush.
+
+| Exit code | Meaning                                                 |
+| --------- | ------------------------------------------------------- |
+| 0         | Successful command, help, or version                    |
+| 1         | Operational failure, partial discovery, or cancellation |
+| 2         | Invalid usage                                           |
+
+Scan accepts one nonblank repository path. Quote paths that contain spaces and use `--` before a path that begins with a dash. The `scan`, `graph`, and `diagnose` commands use the same pipeline. By default they summarize the result on stdout. Use `--format json` for a versioned report or the focused graph and diagnostic envelopes. The original `scan --json` flag still emits the profile-only schema. The development wrapper sends build output to stderr. Findings do not affect the exit code. Failures, partial analysis, and cancellation use exit code 1 and report status on stderr. Invalid CLI usage uses exit code 2. Ctrl+C requests cooperative cancellation.
+
+After `pnpm build`, run `node tools/verify-intelligence.mjs` to exercise the compiled CLI on generated fixtures and StackSentry itself. Run `node tools/benchmark-intelligence.mjs` to measure representative generated workloads. See the [analysis pipeline](../architecture/analysis-pipeline.md) and [execution checklist](intelligence-execution.md).
 
 ## Continuous integration
 

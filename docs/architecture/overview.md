@@ -12,7 +12,7 @@ StackSentry will analyze repositories locally. The architecture is constrained t
 
 Proposed module contracts would carry typed records across these boundaries. A finding could carry the rule identifier, affected components, and source references. A source reference could include the repository-relative path and a line or range. The graph and finding schemas, parser, storage technology, and placement of analysis modules remain open.
 
-The initial workspace contains a CLI package and a core package with a minimal import to verify the package boundary. The [workspace ADR](../adr/0001-typescript-workspace.md) documents the proposed module and build conventions.
+The CLI owns argument parsing, command routing, and process output. Core profiles the repository once, then supplies a bounded reader and inventory to JavaScript and TypeScript analysis. The graph builds directed relationships from static and manifest evidence, and diagnostics evaluates supported rules. Discovery owns filesystem traversal and keeps its filesystem operations metadata-only. See the [analysis pipeline](analysis-pipeline.md) for the data flow and package dependencies.
 
 ## Longer-term components
 

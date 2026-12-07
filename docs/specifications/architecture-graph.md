@@ -1,0 +1,9 @@
+# Architecture graph
+
+The graph is a directed in-memory property graph built from the repository profile and static analysis result. One node represents the repository. Package, module, unresolved inventory target, declaration, external dependency, server indicator, client indicator, and configuration nodes are created only when supported by input data.
+
+Node identifiers encode kind and logical identity using JSON tuples. Relative paths and package scopes keep IDs stable across repository locations. Edge identifiers encode kind, endpoints, and type-only state. Duplicate edges merge evidence references. Edges state whether they express an observed relationship, an inferred resolution, or a structural grouping. An import edge links the observed reference to a target inferred by supported static resolution. It does not establish runtime loading.
+
+Source evidence uses file and source positions. Declared package dependencies reference the manifest, dependency name, and dependency group. Every edge evidence ID must refer to an entry in the serialized graph. Check duplicate IDs, node and edge kinds, and endpoint existence before indexing. A versioned snapshot serializes sorted node, edge, and evidence arrays. Incoming and outgoing adjacency maps support dependency and dependent queries without rescanning all edges.
+
+The builder keeps incomplete input status and caps graph nodes and edges. Queries accept limits and cancellation. Breadth-first traversal computes dependency distance and a shortest unweighted path. Depth-first traversal and strongly connected components use explicit stacks. Two-pass Kosaraju traverses dependency edges and their reverse in linear time and space in the visited subgraph. An SCC with multiple nodes or a self-loop indicates a cycle. Querying without type-only edges separates runtime-relevant static paths from mixed graphs. Impact means potential reverse dependency reachability and is advisory.

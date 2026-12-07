@@ -9,7 +9,9 @@ export default defineConfig(
     "**/*.{tsbuildinfo,log,tmp,temp}",
   ]),
   {
-    files: ["{apps/cli,packages/core}/{src,test}/**/*.ts"],
+    files: [
+      "{apps/cli,packages/core,packages/discovery,packages/static-analysis,packages/graph,packages/diagnostics}/{src,test}/**/*.ts",
+    ],
     extends: [tseslint.configs.recommendedTypeChecked],
     languageOptions: {
       parserOptions: {
