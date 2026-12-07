@@ -1,6 +1,8 @@
 # Architecture decision records
 
-Use this directory to record architectural decisions and the reasoning behind them. No decision records have been added yet.
+Use this directory to record architectural decisions and the reasoning behind them.
+
+- [ADR 0001. TypeScript workspace and module boundaries](0001-typescript-workspace.md) is proposed.
 
 ## Proposed convention
 

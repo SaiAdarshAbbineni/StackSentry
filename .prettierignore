@@ -1,0 +1,2 @@
+# pnpm owns the format of its generated lockfile.
+pnpm-lock.yaml

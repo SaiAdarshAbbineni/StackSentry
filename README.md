@@ -16,6 +16,6 @@ StackSentry will operate locally as a modular monolith in a pnpm monorepo. TypeS
 
 ## Development status
 
-This repository is at the documentation stage. All product capabilities are planned. See the [project status](docs/engineering/project-status.md), [product scope](docs/specifications/product-scope.md), [architecture overview](docs/architecture/overview.md), and [development workflow](docs/engineering/development-workflow.md).
+The repository has a TypeScript workspace foundation. All product capabilities are planned. See the [project status](docs/engineering/project-status.md), [product scope](docs/specifications/product-scope.md), [architecture overview](docs/architecture/overview.md), and [development workflow](docs/engineering/development-workflow.md).
 
 License selection is pending.

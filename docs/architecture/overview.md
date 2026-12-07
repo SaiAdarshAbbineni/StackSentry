@@ -10,7 +10,9 @@ StackSentry will analyze repositories locally. The architecture is constrained t
 4. Diagnostics evaluates deterministic rules against that model and associates each finding with supporting evidence.
 5. The CLI presents findings. A Persistence Layer can store graph and diagnostic results locally once storage requirements are defined.
 
-Proposed module contracts would carry typed records across these boundaries. A finding could carry the rule identifier, affected components, and source references. A source reference could include the repository-relative path and a line or range. The graph and finding schemas, parser, storage technology, and package layout remain open.
+Proposed module contracts would carry typed records across these boundaries. A finding could carry the rule identifier, affected components, and source references. A source reference could include the repository-relative path and a line or range. The graph and finding schemas, parser, storage technology, and placement of analysis modules remain open.
+
+The initial workspace contains a CLI package and a core package with a minimal import to verify the package boundary. The [workspace ADR](../adr/0001-typescript-workspace.md) documents the proposed module and build conventions.
 
 ## Longer-term components
 
