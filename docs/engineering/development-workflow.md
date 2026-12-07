@@ -58,3 +58,14 @@ Unit tests exercise one piece of behavior, such as a core function. Integration 
 Use Arrange, Act, Assert. Arrange the inputs and expected result, act by invoking the behavior, then assert what a caller can observe. A fixture is a small, controlled input shared or stored alongside tests. Future diagnostic rule tests should use deterministic fixture repositories with a positive case, a similar clean case, and relevant edge cases such as unresolved inputs. Assert the rule identifier, affected components, and source evidence. Inspect fixture files as data and keep tests independent of network services and untrusted code execution.
 
 Coverage reports the percentage of executable statements, source lines, functions, and decision branches reached. It includes workspace production TypeScript and excludes tests, declarations, generated files, and dependencies. Coverage records execution and does not measure assertion quality. There is no global threshold.
+
+## Continuous integration
+
+Continuous integration runs the project's checks on proposed and merged changes. The [GitHub Actions workflow](../../.github/workflows/ci.yml) uses YAML. The `on` section declares events, `jobs` defines work assigned to runners, and `steps` lists actions (`uses`) and shell commands (`run`) within a job.
+
+- Pushes to `main`, pull requests targeting `main`, and manual runs trigger CI. A newer run for the same event and ref cancels its predecessor.
+- The OS matrix runs the checks job on separate GitHub-hosted Ubuntu 24.04 and Windows Server 2025 runners. Running both helps catch path, filesystem, shell, and native dependency differences. Each job has a 15-minute timeout and can report its result even if the other runner fails.
+- CI pins Node.js to 22.23.5. The pnpm action reads the exact version from the root `package.json`. Its cache reuses the pnpm store using the lockfile hash. Each run still performs a frozen install to create the workspace links and enforce the locked resolutions.
+- Checkout, Node setup, and pnpm setup use immutable upstream commit SHAs. The job token has read-only repository contents access, and checkout leaves no credentials for later commands. Pull requests use the standard `pull_request` event with no repository secrets passed to the job.
+
+To diagnose a failure, open the workflow run in GitHub Actions, select the failed OS job, and expand the first failed step. Reproduce that command locally with the CI Node.js version and the pinned pnpm version. If frozen install fails after an intentional dependency change, review the manifest and regenerate the lockfile locally. For an OS-specific failure, use the same runner OS when available and compare the failing path or command. A failed step fails its job even when the other OS passes.
