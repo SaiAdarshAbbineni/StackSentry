@@ -8,6 +8,9 @@ Use this directory to record architectural decisions and the reasoning behind th
 - [ADR 0004. Repository intelligence and scoped text reads](0004-repository-intelligence.md) is proposed.
 - [ADR 0005. Isolated TypeScript source analysis](0005-static-analysis-boundary.md) is proposed.
 - [ADR 0006. Graph and diagnostic evidence contracts](0006-graph-and-diagnostic-evidence.md) is proposed.
+- [ADR 0007. Local SQLite storage](0007-local-sqlite-storage.md) is proposed.
+- [ADR 0008. Bounded local scan workers](0008-bounded-local-scan-workers.md) is proposed.
+- [ADR 0009. Same-origin local platform](0009-loopback-dashboard.md) is proposed.
 
 ## Proposed convention
 

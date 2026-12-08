@@ -1,0 +1,17 @@
+{
+  "name": "@stacksentry/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@stacksentry/jobs": "workspace:*",
+    "@stacksentry/storage": "workspace:*",
+    "@stacksentry/graph": "workspace:*",
+    "fastify": "5.12.8"
+  }
+}

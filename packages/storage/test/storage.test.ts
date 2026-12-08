@@ -1,0 +1,205 @@
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import { ScanStorage } from "../src/index.js";
+import type { ScanSnapshot, StorageOptions } from "../src/index.js";
+import { applyMigrations, migrations } from "../src/migrations.js";
+
+let root: string;
+let database: string;
+let source: string;
+const opened: ScanStorage[] = [];
+
+function open(options: StorageOptions = {}): ScanStorage {
+  const store = new ScanStorage({ filename: database, ...options });
+  opened.push(store);
+  return store;
+}
+
+const snapshot: ScanSnapshot = {
+  schemaVersion: 1,
+  report: { status: "completed", durationMs: 12 },
+  graph: {
+    nodes: [
+      { id: "a", kind: "MODULE" },
+      { id: "b", kind: "MODULE" },
+    ],
+    edges: [{ id: "edge", from: "a", to: "b", evidence: ["line"] }],
+  },
+  findings: [{ id: "finding", entities: ["a"], evidence: ["line"] }],
+  evidence: [{ id: "line", file: "src/example.ts" }],
+};
+
+beforeEach(() => {
+  root = mkdtempSync(join(realpathSync(tmpdir()), "stacksentry-storage-"));
+  database = join(root, "data", "store.sqlite");
+  source = join(root, "source");
+  mkdirSync(source);
+});
+
+afterEach(() => {
+  for (const store of opened.splice(0)) store.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("initializes and reopens a migrated database with an atomic versioned snapshot", () => {
+  const store = open();
+  const repo = store.registerRepository(source);
+  expect(store.registerRepository(source)).toEqual(repo);
+  expect(store.listRepositories()).toEqual([repo]);
+  const job = store.createScan(repo.id, { maxDepth: 3 });
+  expect(store.claimNextScan()).toMatchObject({
+    id: job.id,
+    status: "RUNNING",
+  });
+  store.finishScan(job.id, "COMPLETED", snapshot);
+  store.close();
+  expect(() => store.getScan(job.id)).toThrow("closed");
+  const reopened = open();
+  expect(reopened.getSnapshot(job.id)).toEqual(snapshot);
+  expect(reopened.getGraph(job.id)).toEqual(snapshot.graph);
+  expect(reopened.getEvidence(job.id)).toEqual(snapshot.evidence);
+  expect(reopened.getFindings(job.id)).toEqual(snapshot.findings);
+  expect(reopened.listScans({ repositoryId: repo.id })).toMatchObject([
+    { id: job.id, status: "COMPLETED", configuration: { maxDepth: 3 } },
+  ]);
+  expect(reopened.getAttempts(job.id)).toMatchObject([
+    { number: 1, status: "COMPLETED" },
+  ]);
+  expect(() => reopened.finishScan(job.id, "CANCELLED")).toThrow(
+    "does not allow",
+  );
+  const raw = new DatabaseSync(database);
+  try {
+    expect(raw.prepare("SELECT version FROM schema_migrations").all()).toEqual([
+      { version: 1 },
+    ]);
+  } finally {
+    raw.close();
+  }
+});
+
+test("rolls back the snapshot if the job transition fails inside the transaction", () => {
+  const store = open();
+  const job = store.createScan(store.registerRepository(source).id);
+  store.claimNextScan();
+  const raw = new DatabaseSync(database);
+  try {
+    raw.exec(
+      "CREATE TRIGGER deny_finish BEFORE UPDATE OF status ON scans BEGIN SELECT RAISE(ABORT,'test'); END",
+    );
+    expect(() => store.finishScan(job.id, "COMPLETED", snapshot)).toThrow(
+      "operation failed",
+    );
+    expect(store.getSnapshot(job.id)).toBeNull();
+    expect(store.getScan(job.id)?.status).toBe("RUNNING");
+    expect(store.getAttempts(job.id)[0]?.status).toBe("RUNNING");
+  } finally {
+    raw.close();
+  }
+});
+
+test("failed migrations are atomic and unsupported versions are rejected", () => {
+  const raw = new DatabaseSync(":memory:");
+  try {
+    expect(() =>
+      applyMigrations(raw, [
+        ...migrations,
+        { version: 2, sql: "CREATE TABLE extra(id INTEGER); INVALID" },
+      ]),
+    ).toThrow();
+    expect(
+      raw.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all(),
+    ).toEqual([]);
+    applyMigrations(raw);
+    applyMigrations(raw);
+    raw.exec("INSERT INTO schema_migrations VALUES (2,0)");
+    expect(() => applyMigrations(raw)).toThrow("Unsupported");
+  } finally {
+    raw.close();
+  }
+});
+
+test("cascades deletes and preserves source files and active jobs", () => {
+  writeFileSync(join(source, "keep.ts"), "");
+  const store = open();
+  const repo = store.registerRepository(source);
+  const first = store.createScan(repo.id);
+  const second = store.createScan(repo.id);
+  expect(store.deleteRepository(repo.id)).toBe(false);
+  expect(store.claimNextScan()?.id).toBe(first.id);
+  store.finishScan(first.id, "COMPLETED", snapshot);
+  expect(store.deleteScan(first.id)).toBe(true);
+  expect(store.getSnapshot(first.id)).toBeNull();
+  expect(store.getAttempts(first.id)).toEqual([]);
+  expect(store.claimNextScan()?.id).toBe(second.id);
+  store.finishScan(second.id, "COMPLETED", snapshot);
+  expect(store.deleteRepository(repo.id)).toBe(true);
+  expect(store.getScan(second.id)).toBeNull();
+  expect(store.getSnapshot(second.id)).toBeNull();
+  expect(() => realpathSync(join(source, "keep.ts"))).not.toThrow();
+});
+
+test("rejects invalid records, dangling references, and exhausted capacities", () => {
+  const store = open({ maxJobs: 2, maxSnapshotBytes: 1_024 });
+  const repo = store.registerRepository(source);
+  expect(() => store.registerRepository(root)).toThrow("outside");
+  expect(() => store.createScan("missing")).toThrow("not found");
+  expect(() => store.createScan(repo.id, { maxFiles: -1 })).toThrow(
+    "configuration",
+  );
+  const job = store.createScan(repo.id);
+  store.createScan(repo.id);
+  expect(() => store.createScan(repo.id)).toThrow("capacity");
+  store.claimNextScan();
+  expect(() =>
+    store.finishScan(job.id, "COMPLETED", {
+      ...snapshot,
+      evidence: [],
+    }),
+  ).toThrow("Invalid scan snapshot");
+  expect(() =>
+    store.finishScan(job.id, "COMPLETED", {
+      ...snapshot,
+      report: { status: "completed", padding: "é".repeat(600) },
+    }),
+  ).toThrow("byte limit");
+  expect(store.getScan(job.id)?.status).toBe("RUNNING");
+  const raw = new DatabaseSync(database);
+  try {
+    expect(() =>
+      raw.exec(
+        "INSERT INTO scan_attempts VALUES ('missing',1,0,NULL,'RUNNING')",
+      ),
+    ).toThrow("FOREIGN KEY");
+  } finally {
+    raw.close();
+  }
+});
+
+test("recovers only running jobs and prunes terminal results only with explicit retention", () => {
+  const store = open({ retainTerminalPerRepository: 1 });
+  const repo = store.registerRepository(source);
+  const first = store.createScan(repo.id);
+  store.claimNextScan();
+  const second = store.createScan(repo.id);
+  const third = store.createScan(repo.id);
+  expect(store.recoverInterrupted()).toBe(1);
+  expect(store.getScan(first.id)?.status).toBe("INTERRUPTED");
+  expect(store.getAttempts(first.id)[0]?.status).toBe("INTERRUPTED");
+  expect(store.getScan(second.id)?.status).toBe("QUEUED");
+  store.finishScan(third.id, "CANCELLED");
+  expect(store.getScan(first.id)).toBeNull();
+  expect(store.getScan(second.id)?.status).toBe("QUEUED");
+  expect(
+    store.listScans({ before: third.sequence, limit: 1 }).map(({ id }) => id),
+  ).toEqual([second.id]);
+});

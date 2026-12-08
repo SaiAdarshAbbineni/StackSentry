@@ -1,0 +1,454 @@
+import Fastify from "fastify";
+import { breadthFirst, impact } from "@stacksentry/graph";
+import type { ArchitectureGraph, GraphNode } from "@stacksentry/graph";
+import { StorageError } from "@stacksentry/storage";
+import type {
+  ScanHistoryOptions,
+  ScanSnapshot,
+  ScanStorage,
+} from "@stacksentry/storage";
+import type { ScanScheduler } from "@stacksentry/jobs";
+import { registerEvents } from "./events.js";
+import { restoreGraph } from "./graph-view.js";
+import { ApiError, checkToken, localDirectory, within } from "./security.js";
+import * as schema from "./schemas.js";
+
+const api = "/api/v1";
+type Id = { id: string };
+type NodeId = Id & { nodeId: string };
+type Page = { limit?: number; offset?: number };
+
+export interface LocalApiOptions {
+  storage: ScanStorage;
+  jobs: ScanScheduler;
+  token: string;
+  allowedRoots: readonly string[];
+  port: number;
+}
+
+export function createLocalApi({
+  storage,
+  jobs,
+  token,
+  allowedRoots,
+  port,
+}: LocalApiOptions) {
+  if (
+    !/^[a-f0-9]{64}$/u.test(token) ||
+    !Number.isInteger(port) ||
+    port < 0 ||
+    port > 65535 ||
+    allowedRoots.length > 32
+  ) {
+    throw new Error("Invalid local API configuration.");
+  }
+  const key = Buffer.from(token);
+  const roots = allowedRoots.map(localDirectory);
+  const app = Fastify({
+    logger: false,
+    trustProxy: false,
+    bodyLimit: 16_384,
+    connectionTimeout: 30_000,
+    routerOptions: { maxParamLength: 8192 },
+    ajv: { customOptions: { removeAdditional: false } },
+  });
+  app.addHook("onRequest", (request, reply, done) => {
+    reply
+      .header("Cache-Control", "no-store")
+      .header("X-Content-Type-Options", "nosniff");
+    const address = app.server.address();
+    const host = `127.0.0.1:${typeof address === "object" && address ? address.port : port}`;
+    if (
+      request.headers.host !== host ||
+      (request.headers.origin && request.headers.origin !== `http://${host}`) ||
+      request.headers["sec-fetch-site"] === "cross-site"
+    ) {
+      done(
+        new ApiError(
+          403,
+          "ORIGIN_DENIED",
+          "Request did not originate in an authorized local context.",
+        ),
+      );
+    } else if (
+      request.url.split("?")[0] !== `${api}/health` &&
+      !(
+        request.method === "GET" &&
+        (request.url === "/" ||
+          /^\/assets\/[a-z\d_-]+\.(?:js|css)$/iu.test(request.url))
+      ) &&
+      !checkToken(key, request.headers.authorization)
+    ) {
+      done(
+        new ApiError(401, "UNAUTHORIZED", "A local bearer token is required."),
+      );
+    } else done();
+  });
+
+  app.setErrorHandler((error, _request, reply) => {
+    let safe: ApiError;
+    const status =
+      error instanceof Error && "statusCode" in error
+        ? error.statusCode
+        : undefined;
+    if (error instanceof ApiError) safe = error;
+    else if (error instanceof StorageError) {
+      const statuses = {
+        INVALID: 400,
+        NOT_FOUND: 404,
+        CONFLICT: 409,
+        CAPACITY: 429,
+        CLOSED: 503,
+        DATABASE: 500,
+      };
+      safe = new ApiError(statuses[error.code], error.code, error.message);
+    } else if (status === 413)
+      safe = new ApiError(413, "BODY_LIMIT", "Request body exceeds the limit.");
+    else if (
+      status === 400 ||
+      status === 415 ||
+      (error instanceof Error && "validation" in error)
+    ) {
+      safe = new ApiError(
+        status === 415 ? 415 : 400,
+        "INVALID_REQUEST",
+        "Request did not match the API contract.",
+      );
+    } else safe = new ApiError(500, "INTERNAL", "Local API operation failed.");
+    return reply
+      .code(safe.status)
+      .send({ error: { code: safe.code, message: safe.message } });
+  });
+  app.setNotFoundHandler((_request, reply) =>
+    reply.code(404).send({
+      error: { code: "NOT_FOUND", message: "API route was not found." },
+    }),
+  );
+  app.addHook("onClose", async () => {
+    await jobs.stop();
+  });
+  app.addHook("onSend", (_request, reply, payload, done) => {
+    if (
+      typeof payload === "string" &&
+      Buffer.byteLength(payload) > 2 * 1024 ** 2
+    ) {
+      reply.code(413).type("application/json");
+      done(
+        null,
+        JSON.stringify({
+          error: {
+            code: "RESPONSE_LIMIT",
+            message: "Request a smaller result page.",
+          },
+        }),
+      );
+    } else done(null, payload);
+  });
+
+  function storedScan(id: string) {
+    const scan = storage.getScan(id);
+    if (!scan) throw new ApiError(404, "NOT_FOUND", "Scan was not found.");
+    return scan;
+  }
+  function snapshot(id: string): ScanSnapshot {
+    storedScan(id);
+    const value = storage.getSnapshot(id);
+    if (!value)
+      throw new ApiError(
+        404,
+        "RESULT_UNAVAILABLE",
+        "This scan has no stored result.",
+      );
+    return value;
+  }
+  let cached:
+    { id: string; graph: ArchitectureGraph; nodes: GraphNode[] } | undefined;
+  function graph(id: string): ArchitectureGraph {
+    storedScan(id);
+    if (cached?.id === id) return cached.graph;
+    const value = restoreGraph(snapshot(id));
+    const nodes = [...value.serialize().nodes];
+    const priority = (node: GraphNode) =>
+      node.kind === "PACKAGE" ? 0 : node.kind === "MODULE" ? 1 : 2;
+    nodes.sort((left, right) => priority(left) - priority(right));
+    cached = { id, graph: value, nodes };
+    return value;
+  }
+
+  app.get(`${api}/health`, () => ({
+    status: jobs.failed ? "degraded" : "ok",
+    version: 1,
+  }));
+  app.get<{ Querystring: Page }>(
+    `${api}/repositories`,
+    { schema: { querystring: schema.page } },
+    (request) => {
+      const { limit = 50, offset = 0 } = request.query;
+      return { items: storage.listRepositories(limit, offset) };
+    },
+  );
+  app.post<{ Body: { root: string } }>(
+    `${api}/repositories`,
+    { schema: { body: schema.register } },
+    (request, reply) => {
+      const root = localDirectory(request.body.root);
+      if (!roots.some((allowed) => within(allowed, root))) {
+        throw new ApiError(
+          403,
+          "PATH_DENIED",
+          "Repository path is outside the configured local roots.",
+        );
+      }
+      return reply.code(201).send(storage.registerRepository(root));
+    },
+  );
+  app.get<{ Params: Id }>(
+    `${api}/repositories/:id`,
+    { schema: { params: schema.idParams } },
+    (request) => {
+      const repo = storage.getRepository(request.params.id);
+      if (!repo)
+        throw new ApiError(
+          404,
+          "NOT_FOUND",
+          "Repository registration was not found.",
+        );
+      return repo;
+    },
+  );
+  app.delete<{ Params: Id }>(
+    `${api}/repositories/:id`,
+    { schema: { params: schema.idParams } },
+    (request, reply) => {
+      const { id } = request.params;
+      if (!storage.getRepository(id))
+        throw new ApiError(
+          404,
+          "NOT_FOUND",
+          "Repository registration was not found.",
+        );
+      if (!storage.deleteRepository(id))
+        throw new ApiError(409, "CONFLICT", "Repository has an active scan.");
+      cached = undefined;
+      return reply.code(204).send();
+    },
+  );
+  app.get<{ Querystring: ScanHistoryOptions }>(
+    `${api}/scans`,
+    { schema: { querystring: schema.history } },
+    (request) => {
+      const items = storage.listScans(request.query);
+      const limit = request.query.limit ?? 50;
+      return {
+        items,
+        nextBefore:
+          items.length === limit ? (items.at(-1)?.sequence ?? null) : null,
+      };
+    },
+  );
+  app.post<{
+    Body: { repositoryId: string; maxFiles?: number; maxDepth?: number };
+  }>(`${api}/scans`, { schema: { body: schema.submit } }, (request, reply) => {
+    const { repositoryId, ...configuration } = request.body;
+    const repo = storage.getRepository(repositoryId);
+    if (!repo)
+      throw new ApiError(
+        404,
+        "NOT_FOUND",
+        "Repository registration was not found.",
+      );
+    const root = localDirectory(repo.root);
+    if (!roots.some((allowed) => within(allowed, root)))
+      throw new ApiError(
+        403,
+        "PATH_DENIED",
+        "Repository path is no longer authorized.",
+      );
+    const job = jobs.submit(repositoryId, configuration);
+    return reply
+      .code(202)
+      .header("Location", `${api}/scans/${job.id}`)
+      .send(job);
+  });
+  app.get<{ Params: Id }>(
+    `${api}/scans/:id`,
+    { schema: { params: schema.idParams } },
+    ({ params }) => storedScan(params.id),
+  );
+  app.post<{ Params: Id }>(
+    `${api}/scans/:id/cancel`,
+    { schema: { params: schema.idParams } },
+    ({ params }, reply) => {
+      storedScan(params.id);
+      if (!jobs.cancel(params.id))
+        throw new ApiError(
+          409,
+          "CONFLICT",
+          "Scan cannot be cancelled in its current state.",
+        );
+      return reply.code(202).send(storedScan(params.id));
+    },
+  );
+  app.delete<{ Params: Id }>(
+    `${api}/scans/:id`,
+    { schema: { params: schema.idParams } },
+    ({ params }, reply) => {
+      storedScan(params.id);
+      if (!storage.deleteScan(params.id))
+        throw new ApiError(409, "CONFLICT", "Active scans cannot be deleted.");
+      if (cached?.id === params.id) cached = undefined;
+      return reply.code(204).send();
+    },
+  );
+  app.get<{ Params: Id }>(
+    `${api}/scans/:id/report`,
+    { schema: { params: schema.idParams } },
+    ({ params }) => {
+      const value = snapshot(params.id);
+      return { schemaVersion: value.schemaVersion, report: value.report };
+    },
+  );
+  app.get<{ Params: Id; Querystring: Page }>(
+    `${api}/scans/:id/graph`,
+    { schema: { params: schema.idParams, querystring: schema.page } },
+    ({ params, query }) => {
+      const { offset = 0, limit = 50 } = query;
+      const value = graph(params.id).serialize();
+      const nodes = (cached?.nodes ?? value.nodes).slice(
+        offset,
+        offset + limit,
+      );
+      const ids = new Set(nodes.map(({ id }) => id));
+      const edges = [];
+      for (const edge of value.edges) {
+        if (ids.has(edge.from) && ids.has(edge.to)) edges.push(edge);
+        if (edges.length === 500) break;
+      }
+      const references = new Set(edges.flatMap((edge) => edge.evidence));
+      const evidence = value.evidence
+        .filter(({ id }) => references.has(id))
+        .slice(0, 500);
+      return {
+        schemaVersion: value.schemaVersion,
+        status: value.status,
+        nodes,
+        edges,
+        evidence,
+        evidenceTruncated: evidence.length < references.size,
+        totals: { nodes: value.nodes.length, edges: value.edges.length },
+        truncated:
+          nodes.length < value.nodes.length ||
+          edges.length < value.edges.length,
+      };
+    },
+  );
+  app.get<{
+    Params: Id;
+    Querystring: Page & { severity?: string; certainty?: string };
+  }>(
+    `${api}/scans/:id/findings`,
+    { schema: { params: schema.idParams, querystring: schema.findings } },
+    ({ params, query }) => {
+      const { offset = 0, limit = 50, severity, certainty } = query;
+      const value = snapshot(params.id);
+      const filtered = value.findings.filter(
+        (entry) =>
+          (!severity || severity === entry.severity) &&
+          (!certainty || certainty === entry.certainty),
+      );
+      const items = filtered.slice(offset, offset + limit);
+      const references = new Set(items.flatMap(({ evidence }) => evidence));
+      const evidence = value.evidence
+        .filter(({ id }) => references.has(id))
+        .slice(0, 500);
+      return {
+        items,
+        total: filtered.length,
+        evidence,
+        evidenceTruncated: evidence.length < references.size,
+      };
+    },
+  );
+  for (const suffix of [
+    "",
+    "/dependencies",
+    "/dependents",
+    "/impact",
+    "/transitive",
+    "/cycles",
+  ] as const) {
+    app.get<{
+      Params: NodeId;
+      Querystring: { limit?: number; includeTypeOnly?: boolean };
+    }>(
+      `${api}/scans/:id/nodes/:nodeId${suffix}`,
+      { schema: { params: schema.nodeParams, querystring: schema.traversal } },
+      ({ params, query }) => {
+        const value = graph(params.id);
+        const node = value.node(params.nodeId);
+        if (!node)
+          throw new ApiError(404, "NOT_FOUND", "Graph node was not found.");
+        const { limit = 50, includeTypeOnly = true } = query;
+        if (suffix === "/transitive") {
+          const { distances, predecessor, truncated } = breadthFirst(
+            value,
+            params.nodeId,
+            { maxVisited: limit + 1, includeTypeOnly },
+          );
+          const dependencies = [...distances]
+            .filter(([id]) => id !== params.nodeId)
+            .map(([id, distance]) => ({
+              id,
+              distance,
+              via: predecessor.get(id)?.edge ?? null,
+            }));
+          const dependents = impact(value, params.nodeId, {
+            maxVisited: limit + 1,
+            includeTypeOnly,
+          });
+          return {
+            dependencies,
+            dependents: dependents.affected,
+            truncated: truncated || dependents.truncated,
+          };
+        }
+        if (suffix === "/cycles") {
+          const cycles = snapshot(params.id).findings.filter(
+            (finding) =>
+              (finding.ruleId === "circular-modules" ||
+                finding.ruleId === "workspace-package-cycle") &&
+              finding.entities.includes(params.nodeId),
+          );
+          return {
+            items: cycles.slice(0, limit),
+            truncated: cycles.length > limit,
+          };
+        }
+        if (suffix === "/impact")
+          return impact(value, params.nodeId, {
+            maxVisited: limit + 1,
+            includeTypeOnly,
+          });
+        if (suffix === "") return node;
+        const all =
+          suffix === "/dependencies"
+            ? value.directDependencies(params.nodeId, { includeTypeOnly })
+            : value.directDependents(params.nodeId, { includeTypeOnly });
+        const edges = all.slice(0, limit);
+        const references = new Set(edges.flatMap((edge) => edge.evidence));
+        const evidence = value
+          .serialize()
+          .evidence.filter(({ id }) => references.has(id))
+          .slice(0, 500);
+        return {
+          edges,
+          truncated: all.length > limit,
+          evidence,
+          evidenceTruncated: evidence.length < references.size,
+        };
+      },
+    );
+  }
+  registerEvents(app, storage, jobs);
+  return app;
+}

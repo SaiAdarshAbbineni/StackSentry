@@ -1,5 +1,7 @@
 # Product scope
 
+The local platform provides persistent scan history, asynchronous execution, and browser-based investigation of stored architecture, diagnostics, and potential impact. It uses the same core analysis as the standalone CLI.
+
 StackSentry aims to help engineers understand application structure and investigate cross-component inconsistencies with evidence they can inspect in the source repository.
 
 ## Proposed initial scope

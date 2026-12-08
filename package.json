@@ -8,19 +8,25 @@
   "scripts": {
     "build": "pnpm -r run build",
     "cli": "pnpm --filter @stacksentry/cli... run build 1>&2 && node apps/cli/dist/index.js",
-    "typecheck": "pnpm -r run typecheck && tsc -p packages/discovery/test && tsc -p packages/static-analysis/test && tsc -p packages/graph/test && tsc -p packages/diagnostics/test && tsc -p packages/core/test && tsc -p apps/cli/test",
-    "lint": "pnpm --filter @stacksentry/core... run typecheck && eslint apps/cli/src apps/cli/test packages/core/src packages/core/test packages/discovery/src packages/discovery/test packages/static-analysis/src packages/static-analysis/test packages/graph/src packages/graph/test packages/diagnostics/src packages/diagnostics/test --max-warnings 0",
+    "dev": "pnpm build && pnpm start",
+    "dev:dashboard": "pnpm --filter @stacksentry/dashboard run watch",
+    "start": "pnpm --filter @stacksentry/server run start",
+    "dev:server": "pnpm --filter @stacksentry/server... run build && pnpm start",
+    "typecheck": "pnpm -r run typecheck && tsc -p packages/discovery/test && tsc -p packages/static-analysis/test && tsc -p packages/graph/test && tsc -p packages/diagnostics/test && tsc -p packages/storage/test && tsc -p packages/jobs/test && tsc -p packages/core/test && tsc -p apps/dashboard/test && tsc -p apps/server/test && tsc -p apps/cli/test",
+    "lint": "pnpm --filter @stacksentry/jobs... run typecheck && eslint apps/cli/src apps/cli/test packages/core/src packages/core/test packages/discovery/src packages/discovery/test packages/static-analysis/src packages/static-analysis/test packages/graph/src packages/graph/test packages/diagnostics/src packages/diagnostics/test packages/storage/src packages/storage/test packages/jobs/src packages/jobs/test apps/server/src apps/server/test apps/dashboard/src apps/dashboard/test --max-warnings 0",
     "lint:fix": "pnpm lint --fix",
     "format": "prettier . --write",
     "format:check": "prettier . --check",
     "test": "vitest run",
     "test:watch": "vitest watch",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "test:browser": "node tools/verify-dashboard.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.7",
     "@vitest/coverage-v8": "5.1.2",
     "eslint": "10.16.0",
+    "playwright": "1.65.2",
     "prettier": "3.10.2",
     "typescript": "5.9.3",
     "typescript-eslint": "8.74.0",

@@ -16,6 +16,8 @@ StackSentry will operate locally as a modular monolith in a pnpm monorepo. TypeS
 
 ## Development status
 
+The local platform stores scan history in SQLite, runs scans in workers, and exposes a loopback API and architecture dashboard. Build and start it using the [local startup instructions](docs/engineering/development-workflow.md#run-the-local-platform).
+
 The CLI discovers and profiles repositories, extracts JavaScript and TypeScript source evidence, builds a dependency graph, and reports deterministic findings. Run `pnpm cli scan .` for a summary, `pnpm cli scan . --format json` for the full report, or `pnpm cli graph .` and `pnpm cli diagnose .` for focused results. See the [analysis pipeline](docs/architecture/analysis-pipeline.md), [project status](docs/engineering/project-status.md), and [development workflow](docs/engineering/development-workflow.md).
 
 License selection is pending.

@@ -1,0 +1,916 @@
+import { Component, lazy, Suspense, useEffect, useMemo, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  active,
+  boolean,
+  evidence,
+  finding,
+  list,
+  makeApi,
+  number,
+  object,
+  readStage,
+  repository,
+  scan,
+  state,
+  streamScan,
+  string,
+} from "./api.js";
+import type { Api, Scan } from "./api.js";
+import "./style.css";
+
+const GraphView = lazy(() =>
+  import("./graph-view.js").then(({ GraphView }) => ({ default: GraphView })),
+);
+
+const navigation = [
+  ["repositories", "Repositories"],
+  ["overview", "Overview"],
+  ["graph", "Architecture"],
+  ["dependencies", "Dependencies"],
+  ["diagnostics", "Diagnostics"],
+  ["impact", "Impact analysis"],
+  ["history", "Scan history"],
+  ["settings", "Settings"],
+] as const;
+type View = (typeof navigation)[number][0];
+const readView = (): View =>
+  navigation.find(([id]) => "#" + id === window.location.hash)?.[0] ??
+  "repositories";
+const displayDate = (timestamp: number) => new Date(timestamp).toLocaleString();
+const items =
+  <T,>(read: (entry: unknown) => T) =>
+  (value: unknown) =>
+    list(object(value).items, read);
+const scanPage = (value: unknown) => {
+  const data = object(value);
+  return {
+    items: list(data.items, scan),
+    next: data.nextBefore === null ? null : number(data.nextBefore),
+  };
+};
+
+class AppBoundary extends Component<
+  { children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? (
+      <main className="login">
+        <h1>Dashboard unavailable</h1>
+        <button onClick={() => window.location.reload()}>Reload</button>
+      </main>
+    ) : (
+      this.props.children
+    );
+  }
+}
+
+function Auth() {
+  const [token, setToken] = useState("");
+  const [draft, setDraft] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [connectionError, setConnectionError] = useState("");
+  async function connect(key: string): Promise<void> {
+    setConnectionError("");
+    setConnecting(true);
+    try {
+      await makeApi(key)("/repositories?limit=1", items(repository));
+      setDraft("");
+      setToken(key);
+    } catch (error) {
+      setConnectionError(
+        error instanceof Error ? error.message : "Connection failed.",
+      );
+    } finally {
+      setConnecting(false);
+    }
+  }
+  const client = useMemo(
+    () =>
+      new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: 500 } },
+      }),
+    [token],
+  );
+  if (token)
+    return (
+      <QueryClientProvider client={client}>
+        <Workspace
+          token={token}
+          exit={() => {
+            client.clear();
+            setToken("");
+          }}
+        />
+      </QueryClientProvider>
+    );
+  return (
+    <main className="login">
+      <section className="panel auth-panel">
+        <Brand />
+        <h1>Connect to your workspace</h1>
+        <p className="muted">
+          Enter the token from your local StackSentry token file.
+        </p>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void connect(draft.trim());
+          }}
+        >
+          <label>
+            Local session token
+            <input
+              type="password"
+              autoComplete="off"
+              autoFocus
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              required
+            />
+          </label>
+          <button className="primary" disabled={connecting}>
+            Connect
+          </button>
+        </form>
+        {connectionError && <p role="alert">{connectionError}</p>}
+      </section>
+    </main>
+  );
+}
+
+function Brand() {
+  return (
+    <div className="brand">
+      <span aria-hidden="true" className="brand-mark">
+        S
+      </span>
+      <strong>StackSentry</strong>
+    </div>
+  );
+}
+function Badge({ value }: { value: string }) {
+  return (
+    <span className={"badge " + value.toLowerCase()}>
+      {value.toLowerCase()}
+    </span>
+  );
+}
+
+function useProgress(token: string, id: string, enabled: boolean) {
+  const [progress, setProgress] = useState<{
+    id: string;
+    stage: string;
+  } | null>(null);
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!enabled || !id) return;
+    const controller = new AbortController();
+    let reconnect: number | undefined;
+    const refresh = () => {
+      void client.invalidateQueries({ queryKey: ["scans"] });
+      void client.invalidateQueries({ queryKey: ["scan", id] });
+    };
+    const connect = () => {
+      void streamScan(token, id, controller.signal, (event) => {
+        const row = object(event);
+        if (row.version !== 1 || row.scanId !== id) return;
+        const status = state(row.status);
+        const stage = readStage(row);
+        if (stage) setProgress({ id, stage });
+        if (!active(status)) refresh();
+      })
+        .catch(() => undefined)
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            refresh();
+            reconnect = window.setTimeout(connect, 2_000);
+          }
+        });
+    };
+    connect();
+    return () => {
+      controller.abort();
+      window.clearTimeout(reconnect);
+    };
+  }, [token, id, enabled, client]);
+  return progress?.id === id ? progress.stage : undefined;
+}
+
+function Workspace({ token, exit }: { token: string; exit: () => void }) {
+  const api = useMemo(() => makeApi(token), [token]);
+  const client = useQueryClient();
+  const [view, setView] = useState(readView);
+  const [repo, setRepo] = useState("");
+  const [selected, setSelected] = useState("");
+  const [focus, setFocus] = useState("");
+  const [path, setPath] = useState("");
+  const [repoPage, setRepoPage] = useState(0);
+  const [cursor, setCursor] = useState<number | null>(null);
+  useEffect(() => {
+    const read = () => setView(readView());
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
+  const go = (next: View) => {
+    setView(next);
+    window.location.hash = next;
+  };
+  const repositories = useQuery({
+    queryKey: ["repositories", repoPage],
+    queryFn: () =>
+      api(`/repositories?limit=50&offset=${repoPage * 50}`, items(repository)),
+  });
+  const repoId = repo || repositories.data?.[0]?.id || "";
+  const registration = useQuery({
+    queryKey: ["repository", repoId],
+    enabled: !!repoId,
+    queryFn: () => api(`/repositories/${repoId}`, repository),
+  });
+  const history = useQuery({
+    queryKey: ["scans", repoId, cursor],
+    enabled: !!repoId,
+    queryFn: () =>
+      api(
+        `/scans?repositoryId=${repoId}&limit=30${cursor === null ? "" : `&before=${cursor}`}`,
+        scanPage,
+      ),
+    refetchInterval: (query) =>
+      query.state.data?.items.some((item) => active(item.status))
+        ? 1500
+        : false,
+  });
+  const scanId = selected || history.data?.items[0]?.id || "";
+  const chosen = useQuery({
+    queryKey: ["scan", scanId],
+    enabled: !!scanId,
+    queryFn: () => api(`/scans/${scanId}`, scan),
+    refetchInterval: (query) =>
+      query.state.data && active(query.state.data.status) ? 1200 : false,
+  });
+  const job = chosen.data;
+  const inFlight =
+    history.data?.items.find(({ status }) => active(status)) ??
+    (job && active(job.status) ? job : undefined);
+  const stage = useProgress(token, inFlight?.id ?? "", !!inFlight);
+  const refresh = () => {
+    void client.invalidateQueries({ queryKey: ["repositories"] });
+    void client.invalidateQueries({ queryKey: ["scans"] });
+    void client.invalidateQueries({ queryKey: ["scan"] });
+  };
+  const selectRepo = (id: string) => {
+    setRepo(id);
+    setSelected("");
+    setCursor(null);
+    setFocus("");
+  };
+  const add = useMutation({
+    mutationFn: () =>
+      api("/repositories", repository, {
+        method: "POST",
+        body: JSON.stringify({ root: path.trim() }),
+      }),
+    onSuccess: (result) => {
+      selectRepo(result.id);
+      setPath("");
+      refresh();
+    },
+  });
+  const start = useMutation({
+    mutationFn: () =>
+      api("/scans", scan, {
+        method: "POST",
+        body: JSON.stringify({ repositoryId: repoId }),
+      }),
+    onSuccess: (result) => {
+      setCursor(null);
+      setSelected(result.id);
+      setFocus("");
+      refresh();
+      go("overview");
+    },
+  });
+  const cancel = useMutation({
+    mutationFn: (id: string) =>
+      api(`/scans/${id}/cancel`, scan, { method: "POST" }),
+    onSuccess: refresh,
+  });
+  const remove = useMutation({
+    mutationFn: (target: { id: string; kind: "repositories" | "scans" }) =>
+      api(`/${target.kind}/${target.id}`, () => null, { method: "DELETE" }),
+    onSuccess: (_result, target) => {
+      if (target.kind === "repositories") selectRepo("");
+      else if (target.id === scanId) setSelected("");
+      refresh();
+    },
+  });
+  const submitRepo = (event: FormEvent) => {
+    event.preventDefault();
+    add.mutate();
+  };
+  const selectedTitle = navigation.find(([id]) => id === view)?.[1];
+  const canRead = job?.status === "COMPLETED" || job?.status === "PARTIAL";
+  const errors = [
+    repositories.error,
+    registration.error,
+    history.error,
+    chosen.error,
+    add.error,
+    start.error,
+    cancel.error,
+    remove.error,
+  ];
+  return (
+    <div className="shell">
+      <a
+        className="skip"
+        href="#content"
+        onClick={(event) => {
+          event.preventDefault();
+          document.getElementById("content")?.focus();
+        }}
+      >
+        Skip to workspace
+      </a>
+      <aside className="sidebar">
+        <Brand />
+        <nav aria-label="Workspace">
+          {navigation.map(([id, label]) => (
+            <a
+              key={id}
+              href={"#" + id}
+              aria-current={view === id ? "page" : undefined}
+              onClick={() => setFocus("")}
+            >
+              {label}
+            </a>
+          ))}
+        </nav>
+        <div className="session">
+          <i /> Local session <button onClick={exit}>Disconnect</button>
+        </div>
+      </aside>
+      <main id="content" className="workspace" tabIndex={-1}>
+        <header className="page-head">
+          <div>
+            <p className="eyebrow">Architecture workspace</p>
+            <h1>{selectedTitle}</h1>
+          </div>
+          <div className="row">
+            <button
+              className="primary"
+              disabled={!repoId || start.isPending || !!inFlight}
+              onClick={() => start.mutate()}
+            >
+              Start scan
+            </button>
+          </div>
+        </header>
+        {registration.data && (
+          <div className="repository-strip">
+            <span>Repository</span>
+            <code>{registration.data.root}</code>
+            {job && <Badge value={job.status} />}
+          </div>
+        )}
+        {inFlight && (
+          <div className="notice statusbar" role="status">
+            <span>
+              <strong>
+                {inFlight.status === "QUEUED" ? "Scan queued" : "Scan running"}
+              </strong>
+              {stage ? " · " + stage : ""}
+            </span>
+            <button
+              disabled={cancel.isPending}
+              onClick={() => cancel.mutate(inFlight.id)}
+            >
+              Cancel scan
+            </button>
+          </div>
+        )}
+        {errors.map(
+          (error, index) =>
+            error && (
+              <p className="error" key={index} role="alert">
+                {error.message}
+              </p>
+            ),
+        )}
+        {view === "repositories" && (
+          <>
+            <section className="panel">
+              <h2>Register a local repository</h2>
+              <form className="row register" onSubmit={submitRepo}>
+                <label>
+                  Absolute repository path
+                  <input
+                    required
+                    value={path}
+                    onChange={(event) => setPath(event.target.value)}
+                    placeholder="Path on this computer"
+                  />
+                </label>
+                <button
+                  className="primary"
+                  disabled={add.isPending || !path.trim()}
+                >
+                  Register repository
+                </button>
+              </form>
+            </section>
+            <section className="panel">
+              <h2>Registered repositories</h2>
+              {repositories.isPending && (
+                <p role="status">Loading repositories…</p>
+              )}
+              {repositories.data?.length === 0 && (
+                <p className="muted">
+                  No repositories on this page. Register a path under an
+                  authorized root to begin.
+                </p>
+              )}
+              {repositories.data?.map((entry) => (
+                <div className="repo-row" key={entry.id}>
+                  <button
+                    className="repo-select"
+                    aria-pressed={repoId === entry.id}
+                    onClick={() => selectRepo(entry.id)}
+                  >
+                    {entry.root}
+                  </button>
+                  <button
+                    disabled={remove.isPending}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Remove this registration and its stored scans? Source files will be kept.",
+                        )
+                      )
+                        remove.mutate({ id: entry.id, kind: "repositories" });
+                    }}
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+              <div className="toolbar">
+                <button
+                  disabled={!repoPage}
+                  onClick={() => setRepoPage(repoPage - 1)}
+                >
+                  Previous
+                </button>
+                <button
+                  disabled={(repositories.data?.length ?? 0) < 50}
+                  onClick={() => setRepoPage(repoPage + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            </section>
+          </>
+        )}
+        {view === "overview" &&
+          (job ? <Overview key={job.id} api={api} job={job} /> : <Empty />)}
+        {(view === "graph" || view === "dependencies" || view === "impact") &&
+          (canRead && job ? (
+            <Suspense
+              fallback={<p role="status">Loading architecture explorer…</p>}
+            >
+              <GraphView
+                key={job.id}
+                api={api}
+                scanId={job.id}
+                focus={focus}
+                mode={view}
+              />
+            </Suspense>
+          ) : (
+            <Empty job={job} />
+          ))}
+        {view === "diagnostics" &&
+          (canRead && job ? (
+            <Diagnostics
+              key={job.id}
+              api={api}
+              id={job.id}
+              inspect={(id) => {
+                setFocus(id);
+                go("graph");
+              }}
+            />
+          ) : (
+            <Empty job={job} />
+          ))}
+        {view === "history" && (
+          <section className="panel">
+            <h2>Stored scans</h2>
+            {history.isPending && repoId && (
+              <p role="status">Loading history…</p>
+            )}
+            {history.data?.items.length === 0 && (
+              <p className="muted">
+                No stored scans for this repository on this page.
+              </p>
+            )}
+            {history.data?.items.map((item) => (
+              <div className="history-row" key={item.id}>
+                <div>
+                  <strong>{displayDate(item.createdAt)}</strong>
+                  <small>{item.id}</small>
+                </div>
+                <Badge value={item.status} />
+                <button
+                  onClick={() => {
+                    setSelected(item.id);
+                    go("overview");
+                  }}
+                >
+                  Open scan
+                </button>
+                <button
+                  disabled={active(item.status) || remove.isPending}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Delete this stored scan and its snapshot?",
+                      )
+                    )
+                      remove.mutate({ id: item.id, kind: "scans" });
+                  }}
+                >
+                  Delete scan
+                </button>
+              </div>
+            ))}
+            <div className="toolbar">
+              <button
+                disabled={cursor === null}
+                onClick={() => setCursor(null)}
+              >
+                Newest scans
+              </button>
+              <button
+                disabled={history.data?.next == null}
+                onClick={() => setCursor(history.data?.next ?? null)}
+              >
+                Older scans
+              </button>
+            </div>
+          </section>
+        )}
+        {view === "settings" && (
+          <section className="panel">
+            <h2>Local access</h2>
+            <p>
+              Repository roots and storage location are configured when the
+              local API starts.
+            </p>
+            <button onClick={exit}>Disconnect session</button>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
+function Empty({ job }: { job?: Scan | undefined }) {
+  return (
+    <section className="panel empty">
+      <h2>{job ? "No snapshot available" : "No scan selected"}</h2>
+      <p className="muted">
+        {job
+          ? `The scan is ${job.status.toLowerCase()}.`
+          : "Select a repository and start a scan, or open an existing scan from history."}
+      </p>
+    </section>
+  );
+}
+
+function Overview({ api, job }: { api: Api; job: Scan }) {
+  const report = useQuery({
+    queryKey: ["report", job.id],
+    enabled: job.status === "COMPLETED" || job.status === "PARTIAL",
+    queryFn: () =>
+      api(`/scans/${job.id}/report`, (value) => {
+        const wrapper = object(value);
+        if (wrapper.schemaVersion !== 1)
+          throw new Error("Unsupported report schema.");
+        const data = object(wrapper.report);
+        const profile = object(data.profile);
+        const stats = object(profile.statistics);
+        const summary = data.graphSummary ? object(data.graphSummary) : null;
+        const sourceStats = data.staticAnalysis
+          ? object(object(data.staticAnalysis).statistics)
+          : null;
+        const diagnosticStats = data.diagnosticsSummary
+          ? object(object(data.diagnosticsSummary).statistics)
+          : null;
+        const severity = diagnosticStats
+          ? object(diagnosticStats.severity)
+          : null;
+        return {
+          files: number(stats.filesDiscovered),
+          packages: number(profile.packageCount),
+          parsed: sourceStats ? number(sourceStats.parsed) : 0,
+          nodes: summary ? number(summary.nodes) : 0,
+          edges: summary ? number(summary.edges) : 0,
+          findings: diagnosticStats ? number(diagnosticStats.findings) : 0,
+          duration: number(data.durationMs),
+          warnings: number(data.warningCount),
+          severity: severity
+            ? ["info", "warning", "error"].map(
+                (key) => [key, number(severity[key])] as const,
+              )
+            : [],
+          warningCodes: list(data.warnings, (entry) =>
+            string(object(entry).code),
+          ),
+          languages: list(profile.languages, (entry) => {
+            const item = object(entry);
+            return { syntax: string(item.syntax), files: number(item.files) };
+          }),
+          technologies: list(profile.technologies, (entry) => {
+            const item = object(entry);
+            return {
+              name: string(item.technology),
+              strength: string(item.strength),
+            };
+          }),
+          stages: list(data.stages, (entry) => {
+            const item = object(entry);
+            return { name: string(item.stage), status: string(item.status) };
+          }),
+        };
+      }),
+  });
+  const values = report.data;
+  return (
+    <>
+      <div className="toolbar">
+        <span>{displayDate(job.createdAt)}</span>
+        <Badge value={job.status} />
+        {job.failureCode && <code>{job.failureCode}</code>}
+      </div>
+      {job.status === "PARTIAL" && (
+        <p className="notice" role="status">
+          This scan is incomplete. Counts and findings reflect the retained
+          evidence.
+        </p>
+      )}
+      {report.fetchStatus === "fetching" && !values && (
+        <p role="status">Loading scan report…</p>
+      )}
+      {report.error && <p role="alert">{report.error.message}</p>}
+      {!values && !report.error && report.fetchStatus === "idle" && (
+        <Empty job={job} />
+      )}
+      {values && (
+        <>
+          <div className="metrics">
+            {[
+              ["Files", values.files],
+              ["Parsed source", values.parsed],
+              ["Packages", values.packages],
+              ["Graph nodes", values.nodes],
+              ["Relationships", values.edges],
+              ["Findings", values.findings],
+            ].map(([label, value]) => (
+              <div className="panel metric" key={label}>
+                <span>{label}</span>
+                <strong>{value}</strong>
+              </div>
+            ))}
+          </div>
+          <div className="columns">
+            <section className="panel">
+              <h2>Language inventory</h2>
+              {values.languages.length === 0 && (
+                <p className="muted">No classified languages.</p>
+              )}
+              {values.languages.map(({ syntax, files }) => (
+                <div className="detail-row" key={syntax}>
+                  <span>{syntax}</span>
+                  <strong>{files} files</strong>
+                </div>
+              ))}
+            </section>
+            <section className="panel">
+              <h2>Declared technologies</h2>
+              {values.technologies.length === 0 && (
+                <p className="muted">No technology declarations detected.</p>
+              )}
+              {values.technologies.map(({ name, strength }, index) => (
+                <div className="detail-row" key={name + String(index)}>
+                  <span>{name}</span>
+                  <span className="muted">{strength}</span>
+                </div>
+              ))}
+            </section>
+            <section className="panel">
+              <h2>Execution stages</h2>
+              <p>
+                {values.duration.toFixed(1)} ms · {values.warnings} warnings
+              </p>
+              {values.stages.map(({ name, status }) => (
+                <div key={name} className="detail-row">
+                  <span>{name}</span>
+                  <Badge value={status} />
+                </div>
+              ))}
+              {values.severity.map(([key, count]) => (
+                <div className="detail-row" key={key}>
+                  <span>{key} findings</span>
+                  <strong>{count}</strong>
+                </div>
+              ))}
+              {values.warningCodes.length > 0 && (
+                <p className="path muted">
+                  {[...new Set(values.warningCodes)].join(", ")}
+                </p>
+              )}
+            </section>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function Diagnostics({
+  api,
+  id,
+  inspect,
+}: {
+  api: Api;
+  id: string;
+  inspect: (nodeId: string) => void;
+}) {
+  const [severity, setSeverity] = useState("");
+  const [certainty, setCertainty] = useState("");
+  const [term, setTerm] = useState("");
+  const [rule, setRule] = useState("");
+  const [offset, setOffset] = useState(0);
+  const page = useQuery({
+    queryKey: ["findings", id, severity, certainty, offset],
+    queryFn: () =>
+      api(
+        `/scans/${id}/findings?offset=${offset}&limit=25${severity ? "&severity=" + severity : ""}${certainty ? "&certainty=" + certainty : ""}`,
+        (value) => {
+          const data = object(value);
+          return {
+            total: number(data.total),
+            items: list(data.items, finding),
+            evidence: list(data.evidence, evidence),
+            truncated: boolean(data.evidenceTruncated),
+          };
+        },
+      ),
+  });
+  const locations = new Map(
+    page.data?.evidence.map((entry) => [entry.id, entry.location]),
+  );
+  const visible = page.data?.items.filter(
+    (item) =>
+      (!rule || item.ruleId === rule) &&
+      (item.title + " " + item.description)
+        .toLowerCase()
+        .includes(term.toLowerCase()),
+  );
+  return (
+    <section className="panel">
+      <div className="toolbar filters">
+        <label>
+          Severity
+          <select
+            value={severity}
+            onChange={(event) => {
+              setSeverity(event.target.value);
+              setOffset(0);
+              setRule("");
+            }}
+          >
+            <option value="">All severities</option>
+            {["info", "warning", "error"].map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Certainty
+          <select
+            value={certainty}
+            onChange={(event) => {
+              setCertainty(event.target.value);
+              setOffset(0);
+              setRule("");
+            }}
+          >
+            <option value="">All certainty</option>
+            {["advisory", "supported", "observed"].map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Rule
+          <select
+            value={rule}
+            onChange={(event) => setRule(event.target.value)}
+          >
+            <option value="">All rules on page</option>
+            {[...new Set(page.data?.items.map((row) => row.ruleId))].map(
+              (name) => (
+                <option key={name}>{name}</option>
+              ),
+            )}
+          </select>
+        </label>
+        <label>
+          Search this page
+          <input
+            value={term}
+            onChange={(event) => setTerm(event.target.value)}
+          />
+        </label>
+      </div>
+      {page.isPending && <p role="status">Loading findings…</p>}
+      {page.error && <p role="alert">{page.error.message}</p>}
+      {visible?.length === 0 && (
+        <p className="muted">No findings match this page and filter.</p>
+      )}
+      {visible?.map((item) => (
+        <details key={item.id} className="finding">
+          <summary>
+            <Badge value={item.severity} /> <Badge value={item.certainty} />{" "}
+            {item.title}
+          </summary>
+          <p>{item.description}</p>
+          <p>{item.recommendation}</p>
+          <p className="muted">{item.limitations.join(" ")}</p>
+          <h3>Source evidence</h3>
+          {item.evidence
+            .map((ref) => locations.get(ref))
+            .filter((location) => location !== undefined)
+            .map((location) => (
+              <p className="path" key={location}>
+                {location}
+              </p>
+            ))}
+          {page.data?.truncated && (
+            <p className="muted">Evidence is bounded for this page.</p>
+          )}
+          <div className="row">
+            {item.entities.map((entity, index) => (
+              <button key={entity} onClick={() => inspect(entity)}>
+                Inspect entity {index + 1}
+              </button>
+            ))}
+          </div>
+        </details>
+      ))}
+      <div className="toolbar">
+        <span>{page.data?.total ?? 0} matching findings</span>
+        <button
+          disabled={!offset}
+          onClick={() => {
+            setOffset(offset - 25);
+            setRule("");
+          }}
+        >
+          Previous
+        </button>
+        <button
+          disabled={offset + 25 >= (page.data?.total ?? 0)}
+          onClick={() => {
+            setOffset(offset + 25);
+            setRule("");
+          }}
+        >
+          Next
+        </button>
+      </div>
+    </section>
+  );
+}
+
+const root = document.getElementById("root");
+if (!root) throw new Error("Dashboard root unavailable.");
+createRoot(root).render(
+  <AppBoundary>
+    <Auth />
+  </AppBoundary>,
+);

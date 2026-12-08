@@ -10,7 +10,7 @@ export default defineConfig(
   ]),
   {
     files: [
-      "{apps/cli,packages/core,packages/discovery,packages/static-analysis,packages/graph,packages/diagnostics}/{src,test}/**/*.ts",
+      "{apps/cli,apps/server,apps/dashboard,packages/core,packages/discovery,packages/static-analysis,packages/graph,packages/diagnostics,packages/storage,packages/jobs}/{src,test}/**/*.{ts,tsx}",
     ],
     extends: [tseslint.configs.recommendedTypeChecked],
     languageOptions: {

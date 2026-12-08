@@ -1,5 +1,7 @@
 # Architecture overview
 
+The local serving stack adds a loopback API, SQLite-backed scan history, worker execution, and a same-origin dashboard around the existing CLI engine. See the [platform architecture](platform-architecture.md).
+
 StackSentry will analyze repositories locally. The architecture is constrained to a modular monolith in a pnpm monorepo, with explicit module boundaries and no required cloud services or separately deployed analysis components. TypeScript is the proposed primary language. JavaScript and TypeScript repositories are the initial analysis targets.
 
 ## Proposed analysis flow

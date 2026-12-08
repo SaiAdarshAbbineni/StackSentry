@@ -5,3 +5,7 @@ packages:
   - packages/static-analysis
   - packages/graph
   - packages/diagnostics
+  - packages/storage
+  - packages/jobs
+  - apps/server
+  - apps/dashboard
