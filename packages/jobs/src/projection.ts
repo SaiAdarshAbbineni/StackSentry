@@ -1,7 +1,10 @@
 import type { ScanReport } from "@stacksentry/core";
 import type { ScanSnapshot } from "@stacksentry/storage";
 
-export function projectScan(report: ScanReport): ScanSnapshot {
+export function projectScan(
+  report: ScanReport,
+  mode: "full" | "incremental" = "full",
+): ScanSnapshot {
   const { profile, staticAnalysis, graph, diagnostics } = report;
   const hiddenLabels = new Map([
     ["API_ENDPOINT", "Server route"],
@@ -13,6 +16,7 @@ export function projectScan(report: ScanReport): ScanSnapshot {
     report: {
       status: report.status,
       durationMs: report.durationMs,
+      mode,
       warningCount: report.warningCount,
       stages: report.stages,
       warnings: report.warnings,
@@ -37,6 +41,9 @@ export function projectScan(report: ScanReport): ScanSnapshot {
         ? {
             status: staticAnalysis.status,
             statistics: staticAnalysis.statistics,
+            ...(staticAnalysis.incremental
+              ? { cache: staticAnalysis.incremental }
+              : {}),
           }
         : null,
       diagnosticsSummary: diagnostics

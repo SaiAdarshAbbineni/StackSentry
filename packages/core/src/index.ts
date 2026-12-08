@@ -8,12 +8,18 @@ export type {
   StageResult,
 } from "./scan.js";
 export { analyzeRepositoryProfile } from "./static-analysis.js";
-export type { StaticAnalysisResult } from "@stacksentry/static-analysis";
+export { ExtractionCache } from "@stacksentry/static-analysis";
+export type {
+  IncrementalStatistics,
+  StaticAnalysisResult,
+} from "@stacksentry/static-analysis";
 export { profileRepository } from "./repository-profile.js";
+export { watchableDirectories } from "./watchable-directories.js";
 export type { RepositoryProfile } from "./repository-profile.js";
 export { readRepositoryText } from "./safe-reader.js";
 export type { TextReadResult } from "./safe-reader.js";
 export { discoverRepository, DiscoveryError } from "@stacksentry/discovery";
+export { isIgnoredDirectory, isSensitiveName } from "@stacksentry/discovery";
 export type {
   DiscoveryFile,
   DiscoveryOptions,

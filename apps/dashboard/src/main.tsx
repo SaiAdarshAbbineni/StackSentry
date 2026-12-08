@@ -25,6 +25,9 @@ import {
   string,
 } from "./api.js";
 import type { Api, Scan } from "./api.js";
+import { InvestigateView } from "./investigate-view.js";
+import { Changes, Monitoring } from "./continuous-view.js";
+import type { InvestigationFocus } from "./investigate-view.js";
 import "./style.css";
 
 const GraphView = lazy(() =>
@@ -38,6 +41,8 @@ const navigation = [
   ["dependencies", "Dependencies"],
   ["diagnostics", "Diagnostics"],
   ["impact", "Impact analysis"],
+  ["investigate", "Investigate"],
+  ["changes", "Architecture changes"],
   ["history", "Scan history"],
   ["settings", "Settings"],
 ] as const;
@@ -217,6 +222,10 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
   const [repo, setRepo] = useState("");
   const [selected, setSelected] = useState("");
   const [focus, setFocus] = useState("");
+  const [findingFocus, setFindingFocus] = useState("");
+  const [questionFocus, setQuestionFocus] = useState<
+    (InvestigationFocus & { scanId: string }) | undefined
+  >();
   const [path, setPath] = useState("");
   const [repoPage, setRepoPage] = useState(0);
   const [cursor, setCursor] = useState<number | null>(null);
@@ -276,6 +285,8 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
     setSelected("");
     setCursor(null);
     setFocus("");
+    setFindingFocus("");
+    setQuestionFocus(undefined);
   };
   const add = useMutation({
     mutationFn: () =>
@@ -290,15 +301,17 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
     },
   });
   const start = useMutation({
-    mutationFn: () =>
+    mutationFn: (mode: "full" | "incremental") =>
       api("/scans", scan, {
         method: "POST",
-        body: JSON.stringify({ repositoryId: repoId }),
+        body: JSON.stringify({ repositoryId: repoId, mode }),
       }),
     onSuccess: (result) => {
       setCursor(null);
       setSelected(result.id);
       setFocus("");
+      setFindingFocus("");
+      setQuestionFocus(undefined);
       refresh();
       go("overview");
     },
@@ -323,6 +336,12 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
   };
   const selectedTitle = navigation.find(([id]) => id === view)?.[1];
   const canRead = job?.status === "COMPLETED" || job?.status === "PARTIAL";
+  const investigate = (selection: InvestigationFocus) => {
+    if (!job) return;
+    setSelected(job.id);
+    setQuestionFocus({ ...selection, scanId: job.id });
+    go("investigate");
+  };
   const errors = [
     repositories.error,
     registration.error,
@@ -373,9 +392,15 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
             <button
               className="primary"
               disabled={!repoId || start.isPending || !!inFlight}
-              onClick={() => start.mutate()}
+              onClick={() => start.mutate("full")}
             >
               Start scan
+            </button>
+            <button
+              disabled={!repoId || start.isPending || !!inFlight}
+              onClick={() => start.mutate("incremental")}
+            >
+              Incremental scan
             </button>
           </div>
         </header>
@@ -385,6 +410,31 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
             <code>{registration.data.root}</code>
             {job && <Badge value={job.status} />}
           </div>
+        )}
+        {view === "repositories" && registration.data && (
+          <Monitoring
+            key={repoId}
+            api={api}
+            repo={repoId}
+            open={(id) => {
+              setSelected(id);
+              setFocus("");
+              setFindingFocus("");
+              go("overview");
+            }}
+          />
+        )}
+        {view === "changes" && repoId && (
+          <Changes
+            key={repoId}
+            api={api}
+            repo={repoId}
+            inspect={(id, node) => {
+              setSelected(id);
+              setFocus(node);
+              go("graph");
+            }}
+          />
         )}
         {inFlight && (
           <div className="notice statusbar" role="status">
@@ -497,6 +547,9 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
                 scanId={job.id}
                 focus={focus}
                 mode={view}
+                investigate={(nodeId, category, question) =>
+                  investigate({ nodeId, category, question })
+                }
               />
             </Suspense>
           ) : (
@@ -505,12 +558,38 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
         {view === "diagnostics" &&
           (canRead && job ? (
             <Diagnostics
-              key={job.id}
+              key={job.id + ":" + findingFocus}
               api={api}
               id={job.id}
+              focus={findingFocus}
+              clearFocus={() => setFindingFocus("")}
+              investigate={(findingId, category, question) =>
+                investigate({ findingId, category, question })
+              }
               inspect={(id) => {
                 setFocus(id);
                 go("graph");
+              }}
+            />
+          ) : (
+            <Empty job={job} />
+          ))}
+        {view === "investigate" &&
+          (canRead && job ? (
+            <InvestigateView
+              key={job.id}
+              api={api}
+              scanId={job.id}
+              focus={
+                questionFocus?.scanId === job.id ? questionFocus : undefined
+              }
+              inspectNode={(id) => {
+                setFocus(id);
+                go("graph");
+              }}
+              inspectFinding={(id) => {
+                setFindingFocus(id);
+                go("diagnostics");
               }}
             />
           ) : (
@@ -537,6 +616,9 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
                 <button
                   onClick={() => {
                     setSelected(item.id);
+                    setFocus("");
+                    setFindingFocus("");
+                    setQuestionFocus(undefined);
                     go("overview");
                   }}
                 >
@@ -616,6 +698,10 @@ function Overview({ api, job }: { api: Api; job: Scan }) {
         const sourceStats = data.staticAnalysis
           ? object(object(data.staticAnalysis).statistics)
           : null;
+        const cacheValue = data.staticAnalysis
+          ? object(data.staticAnalysis).cache
+          : undefined;
+        const cache = cacheValue ? object(cacheValue) : null;
         const diagnosticStats = data.diagnosticsSummary
           ? object(object(data.diagnosticsSummary).statistics)
           : null;
@@ -626,6 +712,15 @@ function Overview({ api, job }: { api: Api; job: Scan }) {
           files: number(stats.filesDiscovered),
           packages: number(profile.packageCount),
           parsed: sourceStats ? number(sourceStats.parsed) : 0,
+          mode: data.mode === "incremental" ? "Incremental" : "Full",
+          cache: cache && {
+            parsed: number(cache.newlyParsed),
+            reused: number(cache.reused),
+            removed: number(cache.removedFromInventory),
+            misses: Object.entries(object(cache.misses)).map(
+              ([key, amount]) => [key, number(amount)] as const,
+            ),
+          },
           nodes: summary ? number(summary.nodes) : 0,
           edges: summary ? number(summary.edges) : 0,
           findings: diagnosticStats ? number(diagnosticStats.findings) : 0,
@@ -696,6 +791,27 @@ function Overview({ api, job }: { api: Api; job: Scan }) {
             ))}
           </div>
           <div className="columns">
+            {values.cache && (
+              <section className="panel">
+                <h2>Source analysis</h2>
+                <p>
+                  {values.mode} scan · {values.duration.toFixed(1)} ms
+                </p>
+                <p>Newly parsed files: {values.cache.parsed}</p>
+                <p>Reused source observations: {values.cache.reused}</p>
+                <p>
+                  Cache entries removed from inventory: {values.cache.removed}
+                </p>
+                <p>Cache misses</p>
+                <ul>
+                  {values.cache.misses.map(([reason, amount]) => (
+                    <li key={reason}>
+                      {reason}: {amount}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             <section className="panel">
               <h2>Language inventory</h2>
               {values.languages.length === 0 && (
@@ -754,10 +870,16 @@ function Diagnostics({
   api,
   id,
   inspect,
+  focus,
+  clearFocus,
+  investigate,
 }: {
   api: Api;
   id: string;
   inspect: (nodeId: string) => void;
+  focus: string;
+  clearFocus: () => void;
+  investigate: (id: string, category: string, question: string) => void;
 }) {
   const [severity, setSeverity] = useState("");
   const [certainty, setCertainty] = useState("");
@@ -765,10 +887,10 @@ function Diagnostics({
   const [rule, setRule] = useState("");
   const [offset, setOffset] = useState(0);
   const page = useQuery({
-    queryKey: ["findings", id, severity, certainty, offset],
+    queryKey: ["findings", id, severity, certainty, offset, focus],
     queryFn: () =>
       api(
-        `/scans/${id}/findings?offset=${offset}&limit=25${severity ? "&severity=" + severity : ""}${certainty ? "&certainty=" + certainty : ""}`,
+        `/scans/${id}/findings?offset=${offset}&limit=25${severity ? "&severity=" + severity : ""}${certainty ? "&certainty=" + certainty : ""}${focus ? "&findingId=" + encodeURIComponent(focus) : ""}`,
         (value) => {
           const data = object(value);
           return {
@@ -792,6 +914,7 @@ function Diagnostics({
   );
   return (
     <section className="panel">
+      {focus && <button onClick={clearFocus}>Back to all findings</button>}
       <div className="toolbar filters">
         <label>
           Severity
@@ -853,7 +976,11 @@ function Diagnostics({
         <p className="muted">No findings match this page and filter.</p>
       )}
       {visible?.map((item) => (
-        <details key={item.id} className="finding">
+        <details
+          key={item.id}
+          className="finding"
+          open={focus === item.id || undefined}
+        >
           <summary>
             <Badge value={item.severity} /> <Badge value={item.certainty} />{" "}
             {item.title}
@@ -874,6 +1001,28 @@ function Diagnostics({
             <p className="muted">Evidence is bounded for this page.</p>
           )}
           <div className="row">
+            <button
+              onClick={() =>
+                investigate(
+                  item.id,
+                  "diagnostic",
+                  "Explain the selected finding and its possible cause.",
+                )
+              }
+            >
+              Explain this finding
+            </button>
+            <button
+              onClick={() =>
+                investigate(
+                  item.id,
+                  "remediation",
+                  "Suggest a read-only remediation plan for the selected finding.",
+                )
+              }
+            >
+              Plan remediation
+            </button>
             {item.entities.map((entity, index) => (
               <button key={entity} onClick={() => inspect(entity)}>
                 Inspect entity {index + 1}

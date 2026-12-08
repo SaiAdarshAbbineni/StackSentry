@@ -7,5 +7,6 @@ packages:
   - packages/diagnostics
   - packages/storage
   - packages/jobs
+  - packages/investigation
   - apps/server
   - apps/dashboard

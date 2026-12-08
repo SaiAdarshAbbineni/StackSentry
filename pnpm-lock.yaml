@@ -249,9 +249,15 @@ importers:
 
   apps/server:
     dependencies:
+      '@stacksentry/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@stacksentry/graph':
         specifier: workspace:*
         version: link:../../packages/graph
+      '@stacksentry/investigation':
+        specifier: workspace:*
+        version: link:../../packages/investigation
       '@stacksentry/jobs':
         specifier: workspace:*
         version: link:../../packages/jobs
@@ -296,6 +302,15 @@ importers:
       '@stacksentry/static-analysis':
         specifier: workspace:*
         version: link:../static-analysis
+
+  packages/investigation:
+    dependencies:
+      '@stacksentry/graph':
+        specifier: workspace:*
+        version: link:../graph
+      '@stacksentry/storage':
+        specifier: workspace:*
+        version: link:../storage
 
   packages/jobs:
     dependencies:

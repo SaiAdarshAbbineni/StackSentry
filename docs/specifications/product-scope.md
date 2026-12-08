@@ -13,7 +13,7 @@ StackSentry aims to help engineers understand application structure and investig
 
 ## Longer-term scope
 
-Local persistence and an architecture visualization dashboard would make results available for later inspection. AI reasoning follows deterministic diagnostics. Runtime intelligence and controlled remediation are later capabilities that require explicit authorization for any execution of analyzed repository code.
+The optional investigation view interprets evidence from one stored scan with a configured model and supports bounded follow-up questions. Workers can reuse per-file source observations while rebuilding resolution, graph, and findings. The dashboard can opt into local directory monitoring and compare compatible stored snapshots. Runtime intelligence and controlled remediation are later capabilities that require explicit authorization for any execution of analyzed repository code.
 
 ## Operating constraints
 

@@ -5,6 +5,12 @@ export default defineConfig({
   resolve: {
     alias: [
       {
+        find: /^@stacksentry\/investigation$/,
+        replacement: fileURLToPath(
+          new URL("./packages/investigation/src/index.ts", import.meta.url),
+        ),
+      },
+      {
         find: /^@stacksentry\/jobs$/,
         replacement: fileURLToPath(
           new URL("./packages/jobs/src/index.ts", import.meta.url),
@@ -53,12 +59,12 @@ export default defineConfig({
     // Filesystem fixtures and child processes compete for I/O on busy runners.
     maxWorkers: 4,
     include: [
-      "{apps/cli,apps/server,apps/dashboard,packages/core,packages/discovery,packages/static-analysis,packages/graph,packages/diagnostics,packages/storage,packages/jobs}/test/**/*.test.ts",
+      "{apps/cli,apps/server,apps/dashboard,packages/core,packages/discovery,packages/static-analysis,packages/graph,packages/diagnostics,packages/storage,packages/jobs,packages/investigation}/test/**/*.test.ts",
     ],
     coverage: {
       provider: "v8",
       include: [
-        "{apps/cli,apps/server,apps/dashboard,packages/core,packages/discovery,packages/static-analysis,packages/graph,packages/diagnostics,packages/storage,packages/jobs}/src/**/*.{ts,tsx}",
+        "{apps/cli,apps/server,apps/dashboard,packages/core,packages/discovery,packages/static-analysis,packages/graph,packages/diagnostics,packages/storage,packages/jobs,packages/investigation}/src/**/*.{ts,tsx}",
       ],
       exclude: [
         "**/*.d.ts",

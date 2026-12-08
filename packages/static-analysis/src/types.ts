@@ -76,6 +76,31 @@ export interface SourceModule {
   configuration: ConfigurationIndicator[];
 }
 
+export interface SourceObservations extends Omit<SourceModule, "imports"> {
+  imports: Omit<ImportReference, "resolution">[];
+}
+
+export type CacheLookup =
+  | { reason: "missing" | "changed" | "incompatible"; validationMs?: number }
+  | {
+      reason: "hit";
+      nodes: number;
+      observations: SourceObservations;
+      validationMs?: number;
+    };
+
+export interface SourceObservationCache {
+  lookup(repository: string, path: string, hash: string): CacheLookup;
+  remember(
+    repository: string,
+    path: string,
+    hash: string,
+    nodes: number,
+    observations: SourceObservations,
+  ): void;
+  removeMissing(repository: string, current: ReadonlySet<string>): number;
+}
+
 export interface AnalysisPackage {
   scope: string;
   name: string | null;
@@ -107,6 +132,27 @@ export interface StaticAnalysisInput {
     signal?: AbortSignal,
   ): Promise<AnalysisRead>;
   signal?: AbortSignal;
+  incremental?: {
+    repository: string;
+    cache: SourceObservationCache;
+    refresh?: boolean;
+  };
+}
+
+export interface IncrementalStatistics {
+  validationMs: number;
+  readMs: number;
+  astMs: number;
+  extractionMs: number;
+  resolutionMs: number;
+  cacheWriteMs: number;
+  newlyParsed: number;
+  reused: number;
+  removedFromInventory: number;
+  misses: { missing: number; changed: number; incompatible: number };
+  fingerprintMs: number;
+  lookupMs: number;
+  parseMs: number;
 }
 
 export interface StaticAnalysisResult {
@@ -118,6 +164,7 @@ export interface StaticAnalysisResult {
       "SOURCE_READ" | "SOURCE_SYNTAX" | "SOURCE_LIMIT" | "CONFIG_UNSUPPORTED";
     file?: string;
   }[];
+  incremental?: IncrementalStatistics;
   statistics: {
     candidates: number;
     parsed: number;

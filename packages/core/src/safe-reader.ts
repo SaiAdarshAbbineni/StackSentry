@@ -89,14 +89,16 @@ export async function readRepositoryText(
         return { status: "unsupported" };
       }
       if (opened.size > BigInt(maxBytes)) return { status: "too-large" };
-      const buffer = Buffer.alloc(maxBytes);
+      // The opened size is already bounded. A second stat rejects growth,
+      // truncation, or metadata changes before any bytes are decoded.
+      const buffer = Buffer.alloc(Number(opened.size));
       let offset = 0;
-      while (offset < maxBytes) {
+      while (offset < buffer.length) {
         if (signal?.aborted) return { status: "cancelled" };
         const { bytesRead } = await file.read(
           buffer,
           offset,
-          maxBytes - offset,
+          buffer.length - offset,
           offset,
         );
         if (bytesRead === 0) break;
@@ -105,7 +107,12 @@ export async function readRepositoryText(
       if (signal?.aborted) return { status: "cancelled" };
       const after = await file.stat({ bigint: true });
       if (after.size > BigInt(maxBytes)) return { status: "too-large" };
-      if (after.size !== BigInt(offset) || after.mtimeNs !== opened.mtimeNs)
+      if (
+        after.size !== BigInt(offset) ||
+        after.size !== opened.size ||
+        after.mtimeNs !== opened.mtimeNs ||
+        after.ctimeNs !== opened.ctimeNs
+      )
         return { status: "unreadable" };
       try {
         const text = new TextDecoder("utf-8", { fatal: true }).decode(

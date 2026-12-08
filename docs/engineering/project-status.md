@@ -50,3 +50,7 @@ SS-013 through SS-016 add repository-local ignore rules, bounded text reads, fil
 ## Local platform
 
 M5 and M6 have a runnable implementation. The standard test suite and backend verifiers passed on Windows and Ubuntu WSL. The dashboard browser workflow passed in Chrome on Windows. Linux browser verification and hosted CI remain pending. The [platform ADRs](../adr/README.md) for SQLite, scan workers, and loopback delivery await owner approval. The [threat model](../security/local-platform-threat-model.md) records residual risks.
+
+## Architecture investigations and incremental analysis
+
+The optional investigation path supports bounded local model tools, follow-up questions, and validated citations from one stored scan. The worker scheduler supports full and incremental modes with isolated caches. Opt-in monitoring feeds the existing queue, and the dashboard compares compatible stored snapshots. See the [M7/M8 execution checklist](ai-incremental-execution.md) for verification and residual limitations.

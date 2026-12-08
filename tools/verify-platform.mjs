@@ -30,7 +30,7 @@ try {
   const registered = storage.registerRepository(repository);
   jobs = new ScanScheduler(storage);
 
-  async function submit(configuration) {
+  async function submit(configuration, repositoryId = registered.id) {
     let expectedId;
     let timer;
     let unsubscribe;
@@ -48,7 +48,7 @@ try {
           () => reject(new Error("Timed out waiting for terminal scan state.")),
           30_000,
         );
-        expectedId = jobs.submit(registered.id, configuration).id;
+        expectedId = jobs.submit(repositoryId, configuration).id;
       });
       return {
         id: terminal.scanId,
@@ -73,6 +73,28 @@ try {
   assert(report.graph.nodes.length > 0);
   assert(!JSON.stringify(report).includes("fixture-private-marker"));
 
+  const observations = (id) =>
+    storage.getSnapshot(id)?.report.staticAnalysis?.cache;
+  const warm = await submit({ mode: "incremental" });
+  const reused = observations(warm.id)?.reused;
+  assert(reused > 0);
+  assert.deepEqual(storage.getSnapshot(warm.id).graph, report.graph);
+  assert.deepEqual(storage.getSnapshot(warm.id).findings, report.findings);
+  assert(storage.deleteScan(warm.id));
+  const separate = join(workspace, "separate");
+  await mkdir(separate);
+  await writeFile(
+    join(separate, "sensitive-endpoint.ts"),
+    'fetch("https://example.test/api/fixture-private-marker");',
+  );
+  const other = storage.registerRepository(separate);
+  const isolated = await submit({ mode: "incremental" }, other.id);
+  assert.equal(observations(isolated.id)?.reused, 0);
+  assert(storage.deleteRepository(other.id));
+  const switched = await submit({ mode: "incremental" });
+  assert.equal(observations(switched.id)?.reused, 0);
+  assert(storage.deleteScan(switched.id));
+
   const partial = await submit({ maxFiles: 0 });
   assert.equal(partial.state, "PARTIAL");
   assert.equal(storage.getSnapshot(partial.id)?.report.status, "partial");
@@ -94,6 +116,10 @@ try {
     ["PARTIAL", "COMPLETED"],
   );
   assert.deepEqual(storage.getSnapshot(completed.id), report);
+  jobs = new ScanScheduler(storage);
+  const restarted = await submit({ mode: "incremental" });
+  assert.equal(observations(restarted.id)?.reused, 0);
+  assert.deepEqual(storage.getSnapshot(restarted.id).graph, report.graph);
   console.log(
     JSON.stringify({
       platform: process.platform,
@@ -113,6 +139,9 @@ try {
         progressEvents: partial.progressEvents,
       },
       statesAfterReopen: reopened.map(({ status }) => status),
+      warmReused: reused,
+      isolatedReuse: observations(isolated.id)?.reused ?? 0,
+      recoveredReuse: observations(restarted.id)?.reused,
     }),
   );
 } finally {

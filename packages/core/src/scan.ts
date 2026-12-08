@@ -6,6 +6,7 @@ import { DiscoveryError } from "@stacksentry/discovery";
 import type { DiscoveryOptions } from "@stacksentry/discovery";
 import type {
   AnalysisStatus,
+  ExtractionCache,
   StaticAnalysisResult,
 } from "@stacksentry/static-analysis";
 import { profileRepository } from "./repository-profile.js";
@@ -32,6 +33,8 @@ export type ScanProgress =
 
 export interface ScanOptions extends Omit<DiscoveryOptions, "directoryIgnore"> {
   onProgress?: (event: ScanProgress) => void;
+  extractionCache?: ExtractionCache;
+  refreshExtractionCache?: boolean;
 }
 
 export interface ScanReport {
@@ -54,7 +57,12 @@ export async function scanRepository(
   options: ScanOptions = {},
 ): Promise<ScanReport> {
   const started = performance.now();
-  const { onProgress, ...discoveryOptions } = options;
+  const {
+    onProgress,
+    extractionCache,
+    refreshExtractionCache,
+    ...discoveryOptions
+  } = options;
   const stages: StageResult[] = [];
   const failures: ScanReport["warnings"] = [];
   let current: ScanStage = "discovery";
@@ -110,7 +118,12 @@ export async function scanRepository(
   if (profile && profile.status !== "cancelled" && !signal?.aborted) {
     start("static-analysis");
     try {
-      staticAnalysis = await analyzeRepositoryProfile(profile, signal);
+      staticAnalysis = await analyzeRepositoryProfile(
+        profile,
+        signal,
+        extractionCache,
+        refreshExtractionCache,
+      );
       finish(staticAnalysis.status);
     } catch (error) {
       failed(error);

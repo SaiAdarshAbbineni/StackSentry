@@ -12,7 +12,7 @@ Each running job has a worker thread. Default concurrency is one and the support
 
 The worker receives a registered root, scan configuration, and a cancellation command. It reports sanitized stage events and a bounded persistence projection. The projection omits raw source, literal route and client values, complete static extraction payloads, and absolute target paths. The root remains associated with repository registration. Graph nodes and edges reference a shared evidence catalogue. A copied result incurs structured-clone cost proportional to its payload. Workers cannot write the database and do not execute target code.
 
-Classify unexpected worker exit, invalid messages, and storage failures without returning raw errors. Finalize the attempt only after the worker exits, then release capacity. Result writing and terminal status share an atomic storage transaction.
+Classify unexpected worker exit, invalid messages, and storage failures without returning raw errors. Finalize from a validated terminal message or unexpected worker exit, then release capacity. A successful slot remains idle for reuse. Result writing and terminal status share an atomic storage transaction.
 
 ## Cancellation and shutdown
 

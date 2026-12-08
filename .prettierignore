@@ -1,2 +1,4 @@
 # pnpm owns the format of its generated lockfile.
 pnpm-lock.yaml
+# Local generated agent runtime.
+.github/modernize/.runtime/

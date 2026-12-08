@@ -60,7 +60,7 @@ sequenceDiagram
     Worker-->>Jobs: Stage progress
     Jobs-->>API: Sanitized event
     API-->>Client: Stream stage event
-    Worker-->>Jobs: Projected result and exit
+    Worker-->>Jobs: Projected result, slot returns to idle
     Jobs->>DB: Commit snapshot, job state, and attempt together
     API-->>Client: Terminal event and close
     Client->>API: Retrieve historical report

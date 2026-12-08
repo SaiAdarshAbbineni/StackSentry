@@ -1,9 +1,17 @@
 import ts from "typescript";
 import { loadAliases, makeResolver, supportedSource } from "./resolution.js";
 import { extract } from "./extract.js";
-import type { StaticAnalysisInput, StaticAnalysisResult } from "./types.js";
+import { fingerprintSource } from "./extraction-cache.js";
+import type {
+  CacheLookup,
+  IncrementalStatistics,
+  SourceObservations,
+  StaticAnalysisInput,
+  StaticAnalysisResult,
+} from "./types.js";
 
 export type * from "./types.js";
+export { ExtractionCache } from "./extraction-cache.js";
 
 const FILE_LIMIT = 2_000;
 const BYTE_LIMIT = 512 * 1024;
@@ -33,6 +41,52 @@ function collectNodes(
   return nodes;
 }
 
+function parseSource(
+  path: string,
+  text: string,
+  budget: number,
+  signal?: AbortSignal,
+  stats?: IncrementalStatistics,
+):
+  | { status: "ok"; nodes: number; observations: SourceObservations }
+  | { status: "syntax" | "limit" } {
+  const extension = path.slice(path.lastIndexOf(".")).toLowerCase();
+  const kind =
+    extension === ".tsx"
+      ? ts.ScriptKind.TSX
+      : extension === ".jsx"
+        ? ts.ScriptKind.JSX
+        : [".js", ".mjs", ".cjs"].includes(extension)
+          ? ts.ScriptKind.JS
+          : ts.ScriptKind.TS;
+  let source: ts.SourceFile;
+  const started = performance.now();
+  try {
+    source = ts.createSourceFile(
+      path,
+      text,
+      ts.ScriptTarget.Latest,
+      true,
+      kind,
+    );
+  } catch {
+    return { status: "syntax" };
+  }
+  if (stats) stats.astMs += performance.now() - started;
+  if (
+    !("parseDiagnostics" in source) ||
+    !Array.isArray(source.parseDiagnostics) ||
+    source.parseDiagnostics.length > 0
+  )
+    return { status: "syntax" };
+  const extractAt = performance.now();
+  const nodes = collectNodes(source, budget, signal);
+  if (!nodes) return { status: "limit" };
+  const observations = extract(source, nodes);
+  if (stats) stats.extractionMs += performance.now() - extractAt;
+  return { status: "ok", nodes: nodes.length, observations };
+}
+
 export async function analyzeSources(
   input: StaticAnalysisInput,
 ): Promise<StaticAnalysisResult> {
@@ -53,6 +107,25 @@ export async function analyzeSources(
       warningCount: 0,
     },
   };
+  const incremental = input.incremental;
+  const stats: IncrementalStatistics | undefined = incremental
+    ? {
+        newlyParsed: 0,
+        reused: 0,
+        removedFromInventory: 0,
+        misses: { missing: 0, changed: 0, incompatible: 0 },
+        fingerprintMs: 0,
+        lookupMs: 0,
+        validationMs: 0,
+        parseMs: 0,
+        readMs: 0,
+        astMs: 0,
+        extractionMs: 0,
+        resolutionMs: 0,
+        cacheWriteMs: 0,
+      }
+    : undefined;
+  if (stats) result.incremental = stats;
   const warn = (
     code: StaticAnalysisResult["warnings"][number]["code"],
     file?: string,
@@ -72,51 +145,56 @@ export async function analyzeSources(
   );
   if (unsupported) warn("CONFIG_UNSUPPORTED", "tsconfig.json");
   const resolve = makeResolver(input, inventory, aliases);
+  if (
+    stats &&
+    incremental &&
+    input.inventoryStatus === "completed" &&
+    !input.signal?.aborted
+  )
+    stats.removedFromInventory = incremental.cache.removeMissing(
+      incremental.repository,
+      new Set(files),
+    );
   if (files.length > FILE_LIMIT) warn("SOURCE_LIMIT");
   for (const path of files.slice(0, FILE_LIMIT)) {
     if (input.signal?.aborted) break;
+    const readAt = performance.now();
     const read = await input.read(path, BYTE_LIMIT, input.signal);
+    if (stats) stats.readMs += performance.now() - readAt;
     if (read.status === "cancelled") return { ...result, status: "cancelled" };
     if (read.status !== "ok") {
       warn(read.status === "too-large" ? "SOURCE_LIMIT" : "SOURCE_READ", path);
-      continue;
-    }
-    const extension = path.slice(path.lastIndexOf(".")).toLowerCase();
-    const kind =
-      extension === ".tsx"
-        ? ts.ScriptKind.TSX
-        : extension === ".jsx"
-          ? ts.ScriptKind.JSX
-          : [".js", ".mjs", ".cjs"].includes(extension)
-            ? ts.ScriptKind.JS
-            : ts.ScriptKind.TS;
-    let source: ts.SourceFile;
-    try {
-      source = ts.createSourceFile(
-        path,
-        read.text,
-        ts.ScriptTarget.Latest,
-        true,
-        kind,
-      );
-    } catch {
-      warn("SOURCE_SYNTAX", path);
-      continue;
-    }
-    if (
-      !("parseDiagnostics" in source) ||
-      !Array.isArray(source.parseDiagnostics) ||
-      source.parseDiagnostics.length > 0
-    ) {
-      warn("SOURCE_SYNTAX", path);
       continue;
     }
     const budget = Math.min(
       NODE_LIMIT,
       TOTAL_NODE_LIMIT - result.statistics.nodes,
     );
-    const nodes = collectNodes(source, budget, input.signal);
-    if (!nodes) {
+    let hash: string | undefined;
+    let cached: CacheLookup | undefined;
+    if (incremental && stats) {
+      const fingerprintStart = performance.now();
+      hash = fingerprintSource(read.text);
+      stats.fingerprintMs += performance.now() - fingerprintStart;
+      const lookupStart = performance.now();
+      if (!incremental.refresh)
+        cached = incremental.cache.lookup(incremental.repository, path, hash);
+      stats.lookupMs += performance.now() - lookupStart;
+      stats.validationMs += cached?.validationMs ?? 0;
+      if (cached && cached.reason !== "hit") stats.misses[cached.reason]++;
+    }
+    const parseStart = performance.now();
+    const parsed =
+      cached?.reason === "hit"
+        ? { ...cached, status: "ok" as const }
+        : parseSource(path, read.text, budget, input.signal, stats);
+    if (stats && cached?.reason !== "hit")
+      stats.parseMs += performance.now() - parseStart;
+    if (parsed.status === "syntax") {
+      warn("SOURCE_SYNTAX", path);
+      continue;
+    }
+    if (parsed.status !== "ok" || parsed.nodes > budget) {
       if (input.signal?.aborted) break;
       // A rejected tree may have consumed the entire remaining traversal budget.
       result.statistics.nodes += budget;
@@ -124,8 +202,8 @@ export async function analyzeSources(
       if (result.statistics.nodes >= TOTAL_NODE_LIMIT) break;
       continue;
     }
-    result.statistics.nodes += nodes.length;
-    const module = extract(source, nodes, resolve);
+    result.statistics.nodes += parsed.nodes;
+    const module = parsed.observations;
     const count =
       module.imports.length +
       module.exports.length +
@@ -139,7 +217,30 @@ export async function analyzeSources(
     }
     result.statistics.evidence += count;
     result.statistics.parsed++;
-    result.modules.push(module);
+    if (stats && incremental && hash !== undefined) {
+      if (cached?.reason === "hit") stats.reused++;
+      else {
+        stats.newlyParsed++;
+        const writeAt = performance.now();
+        incremental.cache.remember(
+          incremental.repository,
+          path,
+          hash,
+          parsed.nodes,
+          module,
+        );
+        stats.cacheWriteMs += performance.now() - writeAt;
+      }
+    }
+    const resolveAt = performance.now();
+    result.modules.push({
+      ...module,
+      imports: module.imports.map((entry) => ({
+        ...entry,
+        resolution: resolve(path, entry.specifier),
+      })),
+    });
+    if (stats) stats.resolutionMs += performance.now() - resolveAt;
   }
   if (input.signal?.aborted) result.status = "cancelled";
   return result;

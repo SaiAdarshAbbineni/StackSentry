@@ -81,6 +81,7 @@ test("initializes and reopens a migrated database with an atomic versioned snaps
   try {
     expect(raw.prepare("SELECT version FROM schema_migrations").all()).toEqual([
       { version: 1 },
+      { version: 2 },
     ]);
   } finally {
     raw.close();
@@ -121,7 +122,7 @@ test("failed migrations are atomic and unsupported versions are rejected", () =>
     ).toEqual([]);
     applyMigrations(raw);
     applyMigrations(raw);
-    raw.exec("INSERT INTO schema_migrations VALUES (2,0)");
+    raw.exec("INSERT INTO schema_migrations VALUES (3,0)");
     expect(() => applyMigrations(raw)).toThrow("Unsupported");
   } finally {
     raw.close();

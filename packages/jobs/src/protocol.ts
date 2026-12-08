@@ -6,6 +6,7 @@ import type {
 } from "@stacksentry/storage";
 
 export interface WorkerTask {
+  repositoryId?: string;
   root: string;
   configuration: ScanConfiguration;
 }

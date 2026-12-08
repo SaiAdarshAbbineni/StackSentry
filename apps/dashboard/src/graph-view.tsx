@@ -34,11 +34,13 @@ export function GraphView({
   scanId,
   focus,
   mode,
+  investigate,
 }: {
   api: Api;
   scanId: string;
   focus: string;
   mode: "graph" | "dependencies" | "impact";
+  investigate: (node: string, category: string, question: string) => void;
 }) {
   const [offset, setOffset] = useState(0);
   const query = useQuery({
@@ -84,6 +86,7 @@ export function GraphView({
             initial={query.data}
             focus={focus}
             mode={mode}
+            investigate={investigate}
           />
         </>
       )}
@@ -97,12 +100,14 @@ function Inspector({
   initial,
   focus,
   mode,
+  investigate,
 }: {
   api: Api;
   scanId: string;
   initial: ReturnType<typeof graph>;
   focus: string;
   mode: "graph" | "dependencies" | "impact";
+  investigate: (node: string, category: string, question: string) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<Core | null>(null);
@@ -473,6 +478,41 @@ function Inspector({
               <p className="muted path">
                 {selectedNode.data.path ?? selectedNode.data.kind}
               </p>
+              <div className="toolbar">
+                <button
+                  onClick={() =>
+                    investigate(
+                      selected,
+                      "overview",
+                      "Explain the selected component.",
+                    )
+                  }
+                >
+                  Explain this component
+                </button>
+                <button
+                  onClick={() =>
+                    investigate(
+                      selected,
+                      "dependency",
+                      "Explain dependencies of the selected component.",
+                    )
+                  }
+                >
+                  Investigate dependencies
+                </button>
+                <button
+                  onClick={() =>
+                    investigate(
+                      selected,
+                      "impact",
+                      "Explain potential static impact of the selected component.",
+                    )
+                  }
+                >
+                  Explain potential impact
+                </button>
+              </div>
             </>
           ) : (
             <p className="muted">Select a node to investigate.</p>

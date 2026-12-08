@@ -1,8 +1,11 @@
 import Fastify from "fastify";
+import { InvestigationError } from "@stacksentry/investigation";
+import type { InvestigationProvider } from "@stacksentry/investigation";
 import { breadthFirst, impact } from "@stacksentry/graph";
 import type { ArchitectureGraph, GraphNode } from "@stacksentry/graph";
 import { StorageError } from "@stacksentry/storage";
 import type {
+  ScanConfiguration,
   ScanHistoryOptions,
   ScanSnapshot,
   ScanStorage,
@@ -10,6 +13,9 @@ import type {
 import type { ScanScheduler } from "@stacksentry/jobs";
 import { registerEvents } from "./events.js";
 import { restoreGraph } from "./graph-view.js";
+import { registerInvestigations } from "./investigations.js";
+import { registerMonitoring, RepositoryMonitoring } from "./monitoring.js";
+import { compareSnapshots } from "./snapshot-comparison.js";
 import { ApiError, checkToken, localDirectory, within } from "./security.js";
 import * as schema from "./schemas.js";
 
@@ -24,6 +30,8 @@ export interface LocalApiOptions {
   token: string;
   allowedRoots: readonly string[];
   port: number;
+  investigationProvider?: InvestigationProvider;
+  investigationContextBytes?: number;
 }
 
 export function createLocalApi({
@@ -32,13 +40,18 @@ export function createLocalApi({
   token,
   allowedRoots,
   port,
+  investigationProvider,
+  investigationContextBytes = 12_000,
 }: LocalApiOptions) {
   if (
     !/^[a-f0-9]{64}$/u.test(token) ||
     !Number.isInteger(port) ||
     port < 0 ||
     port > 65535 ||
-    allowedRoots.length > 32
+    allowedRoots.length > 32 ||
+    !Number.isInteger(investigationContextBytes) ||
+    investigationContextBytes < 1024 ||
+    investigationContextBytes > 32_000
   ) {
     throw new Error("Invalid local API configuration.");
   }
@@ -92,7 +105,19 @@ export function createLocalApi({
         ? error.statusCode
         : undefined;
     if (error instanceof ApiError) safe = error;
-    else if (error instanceof StorageError) {
+    else if (error instanceof InvestigationError) {
+      const statuses = {
+        INVALID: 400,
+        UNAVAILABLE: 503,
+        PROVIDER: 502,
+        TIMEOUT: 504,
+        CANCELLED: 409,
+        RESPONSE: 502,
+        DISCLOSURE: 403,
+        CAPACITY: 429,
+      };
+      safe = new ApiError(statuses[error.code], error.code, error.message);
+    } else if (error instanceof StorageError) {
       const statuses = {
         INVALID: 400,
         NOT_FOUND: 404,
@@ -175,6 +200,83 @@ export function createLocalApi({
     return value;
   }
 
+  function authorizeInvestigation(id: string): void {
+    const scan = storedScan(id);
+    const repo = storage.getRepository(scan.repositoryId);
+    if (!repo || !roots.some((root) => within(root, repo.root)))
+      throw new ApiError(
+        403,
+        "PATH_DENIED",
+        "This scan is outside the currently authorized repository roots.",
+      );
+  }
+  const monitoring = new RepositoryMonitoring(storage, jobs, (id) => {
+    const repository = storage.getRepository(id);
+    if (!repository)
+      throw new ApiError(
+        404,
+        "NOT_FOUND",
+        "Repository registration was not found.",
+      );
+    if (!roots.some((root) => within(root, repository.root)))
+      throw new ApiError(
+        403,
+        "PATH_DENIED",
+        "Repository is outside the currently authorized roots.",
+      );
+    return repository;
+  });
+  registerMonitoring(app, monitoring);
+  app.addHook("preClose", (done) => {
+    monitoring.close();
+    done();
+  });
+  app.get<{
+    Params: Id;
+    Querystring: { target: string; offset?: number; limit?: number };
+  }>(
+    `${api}/scans/:id/compare`,
+    { schema: { params: schema.idParams, querystring: schema.comparison } },
+    ({ params, query }) => {
+      const left = storedScan(params.id);
+      const right = storedScan(query.target);
+      authorizeInvestigation(left.id);
+      authorizeInvestigation(right.id);
+      if (left.repositoryId !== right.repositoryId)
+        throw new ApiError(
+          409,
+          "DIFFERENT_REPOSITORIES",
+          "Snapshots must belong to the same repository.",
+        );
+      return {
+        schemaVersion: 1,
+        before: left.id,
+        after: right.id,
+        ...compareSnapshots(
+          storage.getSnapshot(left.id),
+          storage.getSnapshot(right.id),
+          query.offset ?? 0,
+          query.limit ?? 20,
+        ),
+      };
+    },
+  );
+  registerInvestigations(
+    app,
+    investigationProvider,
+    authorizeInvestigation,
+    (scanId) => {
+      authorizeInvestigation(scanId);
+      const value = snapshot(scanId);
+      return {
+        scanId,
+        snapshot: value,
+        graph: value.graph ? graph(scanId) : null,
+      };
+    },
+    investigationContextBytes,
+  );
+
   app.get(`${api}/health`, () => ({
     status: jobs.failed ? "degraded" : "ok",
     version: 1,
@@ -229,6 +331,8 @@ export function createLocalApi({
         );
       if (!storage.deleteRepository(id))
         throw new ApiError(409, "CONFLICT", "Repository has an active scan.");
+      jobs.forgetRepository(id);
+      monitoring.stop(id);
       cached = undefined;
       return reply.code(204).send();
     },
@@ -247,7 +351,7 @@ export function createLocalApi({
     },
   );
   app.post<{
-    Body: { repositoryId: string; maxFiles?: number; maxDepth?: number };
+    Body: { repositoryId: string } & ScanConfiguration;
   }>(`${api}/scans`, { schema: { body: schema.submit } }, (request, reply) => {
     const { repositoryId, ...configuration } = request.body;
     const repo = storage.getRepository(repositoryId);
@@ -344,17 +448,22 @@ export function createLocalApi({
   );
   app.get<{
     Params: Id;
-    Querystring: Page & { severity?: string; certainty?: string };
+    Querystring: Page & {
+      severity?: string;
+      certainty?: string;
+      findingId?: string;
+    };
   }>(
     `${api}/scans/:id/findings`,
     { schema: { params: schema.idParams, querystring: schema.findings } },
     ({ params, query }) => {
-      const { offset = 0, limit = 50, severity, certainty } = query;
+      const { offset = 0, limit = 50, severity, certainty, findingId } = query;
       const value = snapshot(params.id);
       const filtered = value.findings.filter(
         (entry) =>
           (!severity || severity === entry.severity) &&
-          (!certainty || certainty === entry.certainty),
+          (!certainty || certainty === entry.certainty) &&
+          (!findingId || findingId === entry.id),
       );
       const items = filtered.slice(offset, offset + limit);
       const references = new Set(items.flatMap(({ evidence }) => evidence));

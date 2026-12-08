@@ -1,13 +1,21 @@
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ScanScheduler } from "@stacksentry/jobs";
+import { createMockProvider } from "@stacksentry/investigation";
 import { ScanStorage } from "@stacksentry/storage";
 import type { ScanSnapshot } from "@stacksentry/storage";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createLocalApi } from "../src/index.js";
+import { RepositoryMonitoring } from "../src/monitoring.js";
 
 let sandbox: string;
 let root: string;
@@ -94,6 +102,324 @@ const api = "/api/v1";
 function headers(extra: Record<string, string> = {}) {
   return { host: "127.0.0.1:0", authorization: "Bearer " + token, ...extra };
 }
+
+test("investigations default to disabled and external calls need authenticated scan-scoped approval", async () => {
+  const providers = () =>
+    app.inject({ url: api + "/ai/providers", headers: headers() });
+  expect((await providers()).json()).toEqual({
+    schemaVersion: 1,
+    providers: [],
+  });
+  const repo = storage.registerRepository(root);
+  const job = storage.createScan(repo.id);
+  storage.claimNextScan();
+  storage.finishScan(job.id, "COMPLETED", snapshot);
+  const oldRoot = join(sandbox, "previously-authorized");
+  mkdirSync(oldRoot);
+  const oldRepo = storage.registerRepository(oldRoot);
+  const oldJob = storage.createScan(oldRepo.id);
+  storage.claimNextScan();
+  storage.finishScan(oldJob.id, "COMPLETED", snapshot);
+  await app.close();
+  const complete = vi.fn().mockResolvedValue({
+    text: JSON.stringify({
+      status: "answered",
+      claims: [
+        {
+          kind: "observation",
+          text: "The scan contains static evidence.",
+          citations: ["R1"],
+        },
+      ],
+    }),
+  });
+  app = createLocalApi({
+    storage,
+    jobs: new ScanScheduler(storage),
+    token,
+    allowedRoots: [root],
+    port: 0,
+    investigationProvider: {
+      ...createMockProvider(complete),
+      processing: "external",
+      destination: "https://provider.example/chat/completions",
+    },
+  });
+  const payload = {
+    scanId: job.id,
+    category: "overview",
+    question: "Explain this architecture.",
+  };
+  const call = (route: string, body: object, authorized = true) =>
+    app.inject({
+      url: api + "/ai/" + route,
+      method: "POST",
+      headers: authorized ? headers() : { host: "127.0.0.1:0" },
+      payload: body,
+    });
+  expect((await call("disclosure-preview", payload, false)).statusCode).toBe(
+    401,
+  );
+  expect((await call("investigations", payload)).statusCode).toBe(403);
+  expect(
+    (await call("disclosure-preview", { ...payload, scanId: oldJob.id }))
+      .statusCode,
+  ).toBe(403);
+  const preview = await call("disclosure-preview", payload);
+  expect(preview.statusCode).toBe(200);
+  const { fingerprint } = preview.json<{ fingerprint: string }>();
+  expect(complete).not.toHaveBeenCalled();
+  expect(
+    (
+      await call("investigations", {
+        ...payload,
+        question: "Different question",
+        disclosure: fingerprint,
+      })
+    ).statusCode,
+  ).toBe(403);
+  expect(
+    (
+      await call("investigations", {
+        ...payload,
+        nodeId: "different-scan-node",
+        disclosure: fingerprint,
+      })
+    ).statusCode,
+  ).toBe(400);
+  const accepted = await call("investigations", {
+    ...payload,
+    disclosure: fingerprint,
+  });
+  expect(accepted.statusCode).toBe(202);
+  expect(
+    (await call("investigations", { ...payload, disclosure: fingerprint }))
+      .statusCode,
+  ).toBe(403);
+  const location =
+    api + "/ai/investigations/" + accepted.json<{ id: string }>().id;
+  const done = await app.inject({ url: location, headers: headers() });
+  expect(done.json()).toMatchObject({
+    state: "completed",
+    result: { status: "answered", scanId: job.id },
+  });
+  expect(complete).toHaveBeenCalledTimes(1);
+  const conversationId = accepted.json<{ conversationId: string }>()
+    .conversationId;
+  const continued = {
+    ...payload,
+    conversationId,
+    question: "What should I inspect next?",
+  };
+  expect((await call("investigations", continued)).statusCode).toBe(403);
+  const transcript = await call("disclosure-preview", continued);
+  expect(
+    transcript.json<{ questionAndEvidence: string }>().questionAndEvidence,
+  ).toContain(payload.question);
+  const next = await call("investigations", {
+    ...continued,
+    disclosure: transcript.json<{ fingerprint: string }>().fingerprint,
+  });
+  expect(next.statusCode).toBe(202);
+  const convo = api + "/ai/conversations/" + conversationId;
+  expect(
+    (await app.inject({ url: convo, headers: headers() })).json(),
+  ).toMatchObject({ turns: 2, scanId: job.id });
+  const sameRepoOtherScan = storage.createScan(repo.id);
+  storage.claimNextScan();
+  storage.finishScan(sameRepoOtherScan.id, "COMPLETED", snapshot);
+  expect(
+    (
+      await call("disclosure-preview", {
+        ...continued,
+        scanId: sameRepoOtherScan.id,
+      })
+    ).statusCode,
+  ).toBe(409);
+  expect(
+    (await app.inject({ url: convo, method: "DELETE", headers: headers() }))
+      .statusCode,
+  ).toBe(204);
+  storage.deleteScan(job.id);
+  expect(
+    (await app.inject({ url: location, headers: headers() })).statusCode,
+  ).toBe(404);
+});
+
+test("snapshot comparison rejects cross-repository identity and monitoring requires authorization", async () => {
+  const nested = join(root, "nested");
+  mkdirSync(nested);
+  const scans = [root, nested].map((directory) => {
+    const repo = storage.registerRepository(directory);
+    const job = storage.createScan(repo.id);
+    storage.claimNextScan();
+    storage.finishScan(job.id, "COMPLETED", snapshot);
+    return { repo, job };
+  });
+  const [a, b] = scans;
+  if (!a || !b) throw new Error("Comparison fixture missing.");
+  expect(
+    (
+      await app.inject({
+        url: api + "/scans/" + a.job.id + "/compare?target=" + b.job.id,
+        headers: headers(),
+      })
+    ).statusCode,
+  ).toBe(409);
+  expect(
+    (
+      await app.inject({
+        url: api + "/repositories/" + a.repo.id + "/monitoring/start",
+        method: "POST",
+        headers: { host: "127.0.0.1:0" },
+      })
+    ).statusCode,
+  ).toBe(401);
+});
+
+test("native monitoring coalesces changes during a scan and reconciles after pause", async () => {
+  const repo = storage.registerRepository(root);
+  const route = "/api/v1/repositories/" + repo.id + "/monitoring";
+  const control = (action: string) =>
+    app.inject({
+      url: route + "/" + action,
+      method: "POST",
+      headers: headers(),
+    });
+  expect((await control("start")).statusCode).toBe(200);
+  await vi.waitFor(() => expect(workers).toHaveLength(1), { timeout: 4000 });
+  writeFileSync(join(root, "first.ts"), "export const first = 1;");
+  writeFileSync(join(root, "second.ts"), "export const second = 2;");
+  await vi.waitFor(
+    async () => {
+      const state = await app.inject({ url: route, headers: headers() });
+      expect(state.json()).toMatchObject({ pending: true, stale: true });
+    },
+    { timeout: 4000 },
+  );
+  expect(workers).toHaveLength(1);
+  workers[0]?.complete();
+  await vi.waitFor(() => expect(workers).toHaveLength(2), { timeout: 4000 });
+  workers[1]?.complete();
+  const paused = await control("pause");
+  expect(paused.json()).toMatchObject({ mode: "paused", stale: true });
+  writeFileSync(join(root, "third.ts"), "export const third = 3;");
+  const resumed = await control("resume");
+  expect(resumed.json()).toMatchObject({ mode: "active", reconciling: true });
+  await vi.waitFor(() => expect(workers).toHaveLength(3), { timeout: 4000 });
+  workers[2]?.complete();
+  expect((await control("stop")).json()).toMatchObject({
+    mode: "stopped",
+    stale: true,
+  });
+}, 15_000);
+
+test("watcher overflow and errors request bounded reconciliation and close handles", async () => {
+  const repo = storage.registerRepository(root);
+  await app.close();
+  const scheduler = new ScanScheduler(storage, {
+    spawn: () => {
+      const worker = new TestWorker();
+      workers.push(worker);
+      return worker;
+    },
+  });
+  let signal:
+    ((event: "change" | "rename", name: string | null) => void) | undefined;
+  let error: (() => void) | undefined;
+  const close = vi.fn();
+  const monitor = new RepositoryMonitoring(
+    storage,
+    scheduler,
+    () => repo,
+    (_directory, notify) => {
+      signal = notify;
+      return {
+        close,
+        on: (_event, listener) => {
+          error = listener;
+        },
+      };
+    },
+  );
+  try {
+    monitor.start(repo.id);
+    await vi.waitFor(() => expect(workers).toHaveLength(1), { timeout: 3000 });
+    workers[0]?.complete();
+    for (let i = 0; i < 260; i++) signal?.("change", `file-${i}.ts`);
+    expect(monitor.status(repo.id)).toMatchObject({
+      reconciling: true,
+      pending: true,
+    });
+    await vi.waitFor(() => expect(workers).toHaveLength(2), { timeout: 3000 });
+    error?.();
+    expect(monitor.status(repo.id)).toMatchObject({
+      health: "degraded",
+      stale: true,
+    });
+    workers[1]?.complete();
+    await vi.waitFor(() => expect(workers).toHaveLength(3), { timeout: 3000 });
+    workers[2]?.complete();
+    monitor.stop(repo.id);
+    expect(close).toHaveBeenCalled();
+    signal?.("change", null);
+    expect(monitor.status(repo.id)).toMatchObject({
+      mode: "stopped",
+      pending: false,
+    });
+  } finally {
+    monitor.close();
+    for (const worker of workers) await worker.terminate();
+    await scheduler.stop();
+  }
+}, 15_000);
+
+test("running investigations can be cancelled and cannot persist a late answer", async () => {
+  const repo = storage.registerRepository(root);
+  const job = storage.createScan(repo.id);
+  storage.claimNextScan();
+  storage.finishScan(job.id, "COMPLETED", snapshot);
+  await app.close();
+  let observed: AbortSignal | undefined;
+  app = createLocalApi({
+    storage,
+    jobs: new ScanScheduler(storage),
+    token,
+    allowedRoots: [root],
+    port: 0,
+    investigationProvider: createMockProvider((_input, signal) => {
+      observed = signal;
+      return new Promise((resolve) => {
+        signal.addEventListener("abort", () => resolve({ text: "{}" }), {
+          once: true,
+        });
+      });
+    }),
+  });
+  const accepted = await app.inject({
+    url: api + "/ai/investigations",
+    method: "POST",
+    headers: headers(),
+    payload: {
+      scanId: job.id,
+      category: "overview",
+      question: "Explain this architecture.",
+    },
+  });
+  expect(accepted.statusCode).toBe(202);
+  const location =
+    api + "/ai/investigations/" + accepted.json<{ id: string }>().id;
+  const cancelled = await app.inject({
+    url: location + "/cancel",
+    method: "POST",
+    headers: headers(),
+  });
+  expect(cancelled.json()).toMatchObject({ state: "cancelled" });
+  expect(observed?.aborted).toBe(true);
+  expect(
+    (await app.inject({ url: location, headers: headers() })).json(),
+  ).not.toHaveProperty("result");
+});
 
 test("rejects untrusted Host, Origin, missing credentials, unauthorized paths, and malformed requests", async () => {
   expect(

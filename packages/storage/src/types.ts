@@ -15,6 +15,7 @@ export interface RepositoryRecord {
 }
 
 export interface ScanConfiguration {
+  mode?: "full" | "incremental";
   maxFiles?: number;
   maxDepth?: number;
 }

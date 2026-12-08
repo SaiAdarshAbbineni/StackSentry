@@ -1,5 +1,8 @@
 import { analyzeSources } from "@stacksentry/static-analysis";
-import type { StaticAnalysisResult } from "@stacksentry/static-analysis";
+import type {
+  ExtractionCache,
+  StaticAnalysisResult,
+} from "@stacksentry/static-analysis";
 import { isIgnoredDirectory, isSensitiveName } from "@stacksentry/discovery";
 import type { RepositoryProfile } from "./repository-profile.js";
 import { readRepositoryText } from "./safe-reader.js";
@@ -7,6 +10,8 @@ import { readRepositoryText } from "./safe-reader.js";
 export function analyzeRepositoryProfile(
   profile: RepositoryProfile,
   signal?: AbortSignal,
+  cache?: ExtractionCache,
+  refresh = false,
 ): Promise<StaticAnalysisResult> {
   const paths = profile.files.map(({ path }) => path);
   return analyzeSources({
@@ -24,5 +29,8 @@ export function analyzeRepositoryProfile(
     read: (path, maximum, readSignal) =>
       readRepositoryText(profile.root, path, maximum, readSignal),
     ...(signal ? { signal } : {}),
+    ...(cache
+      ? { incremental: { cache, repository: profile.root, refresh } }
+      : {}),
   });
 }

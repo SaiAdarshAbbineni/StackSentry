@@ -25,6 +25,16 @@ export const page = {
   additionalProperties: false,
   properties: { limit, offset },
 };
+export const comparison = {
+  type: "object",
+  required: ["target"],
+  additionalProperties: false,
+  properties: {
+    target: uuid,
+    offset,
+    limit: { type: "integer", minimum: 1, maximum: 30 },
+  },
+};
 export const history = {
   type: "object",
   additionalProperties: false,
@@ -46,6 +56,7 @@ export const submit = {
   required: ["repositoryId"],
   properties: {
     repositoryId: uuid,
+    mode: { type: "string", enum: ["full", "incremental"] },
     maxFiles: { type: "integer", minimum: 0, maximum: 250_000 },
     maxDepth: { type: "integer", minimum: 0, maximum: 256 },
   },
@@ -58,6 +69,7 @@ export const findings = {
     offset,
     severity: { type: "string", enum: ["info", "warning", "error"] },
     certainty: { type: "string", enum: ["observed", "supported", "advisory"] },
+    findingId: { type: "string", minLength: 1, maxLength: 4096 },
   },
 };
 export const traversal = {

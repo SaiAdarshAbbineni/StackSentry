@@ -2,6 +2,8 @@
 
 The local serving stack adds a loopback API, SQLite-backed scan history, worker execution, and a same-origin dashboard around the existing CLI engine. See the [platform architecture](platform-architecture.md).
 
+The optional investigation package sits behind the local API and consumes stored snapshots. Core remains independent of model services. Workers keep bounded, repository-scoped source observations and still resolve relationships and evaluate diagnostics on each scan. Monitoring feeds the existing scheduler, and comparison uses stored snapshots. [Investigation specification](../specifications/ai-intelligence.md) · [Incremental analysis specification](../specifications/incremental-analysis.md)
+
 StackSentry will analyze repositories locally. The architecture is constrained to a modular monolith in a pnpm monorepo, with explicit module boundaries and no required cloud services or separately deployed analysis components. TypeScript is the proposed primary language. JavaScript and TypeScript repositories are the initial analysis targets.
 
 ## Proposed analysis flow
@@ -18,7 +20,7 @@ The CLI owns argument parsing, command routing, and process output. Core profile
 
 ## Longer-term components
 
-The Architecture Visualization Dashboard would present the graph and its findings. The AI Reasoning Engine would build on deterministic findings. The Runtime Intelligence Engine would incorporate authorized runtime observations. The Controlled Remediation Engine would support authorized changes. These components are planned.
+The dashboard presents stored graphs and findings, and can request an optional model interpretation. The planned Runtime Intelligence Engine would incorporate authorized runtime observations. The planned Controlled Remediation Engine would support authorized changes.
 
 ## Trust boundary
 

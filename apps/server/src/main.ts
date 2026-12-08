@@ -2,6 +2,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { delimiter, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ScanScheduler } from "@stacksentry/jobs";
+import { createHttpProvider } from "@stacksentry/investigation";
 import { defaultDatabasePath, ScanStorage } from "@stacksentry/storage";
 import { createLocalApi } from "./index.js";
 import { registerDashboard } from "./dashboard.js";
@@ -21,6 +22,27 @@ async function main(): Promise<void> {
   const token = readFileSync(tokenFile, "utf8").trim();
   if (!/^[a-f0-9]{64}$/u.test(token)) throw new Error("Invalid token file.");
   const port = Number(process.env.STACKSENTRY_PORT ?? "4318");
+  const providerKind = process.env.STACKSENTRY_AI_PROVIDER;
+  if (
+    providerKind &&
+    providerKind !== "ollama" &&
+    providerKind !== "openai-compatible"
+  )
+    throw new Error("Invalid investigation provider.");
+  const credential = process.env.STACKSENTRY_AI_API_KEY;
+  const investigationProvider =
+    providerKind === "ollama" ||
+    (providerKind === "openai-compatible" &&
+      process.env.STACKSENTRY_AI_EXTERNAL === "1")
+      ? createHttpProvider({
+          kind: providerKind,
+          model: process.env.STACKSENTRY_AI_MODEL ?? "",
+          endpoint: process.env.STACKSENTRY_AI_ENDPOINT ?? "",
+          ...(credential && providerKind === "openai-compatible"
+            ? { credential }
+            : {}),
+        })
+      : undefined;
   const roots = (process.env.STACKSENTRY_ALLOWED_ROOTS ?? "")
     .split(delimiter)
     .filter(Boolean)
@@ -50,6 +72,10 @@ async function main(): Promise<void> {
       token,
       allowedRoots: roots,
       port,
+      ...(investigationProvider ? { investigationProvider } : {}),
+      investigationContextBytes: Number(
+        process.env.STACKSENTRY_AI_CONTEXT_BYTES ?? "12000",
+      ),
     });
     registerDashboard(
       app,
@@ -77,7 +103,7 @@ async function main(): Promise<void> {
 
 void main().catch(() => {
   console.error(
-    "Could not start the local StackSentry API. Check its port, token file, roots and storage settings.",
+    "Could not start the local StackSentry API. Check its port, token file, roots, storage and model settings.",
   );
   process.exitCode = 1;
 });

@@ -92,6 +92,7 @@ export async function discoverRepository(
     maxDepth = 64,
     signal,
     directoryIgnore,
+    onDirectory,
   }: DiscoveryOptions = {},
 ): Promise<DiscoveryResult> {
   validateLimit(maxFiles, ENTRY_LIMIT, "maxFiles");
@@ -173,6 +174,10 @@ export async function discoverRepository(
       });
       if (policy.warning) warn(policy.warning);
       ignore = policy.matcher ?? ignore;
+    }
+    if (onDirectory && !onDirectory(directory.path, ignore)) {
+      warn("DIRECTORY_LIMIT");
+      break;
     }
     const children: Directory[] = [];
     for (const name of names.sort()) {

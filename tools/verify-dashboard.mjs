@@ -8,6 +8,7 @@ import { chromium } from "playwright";
 import { registerDashboard } from "../apps/server/dist/dashboard.js";
 import { createLocalApi } from "../apps/server/dist/index.js";
 import { ScanScheduler } from "../packages/jobs/dist/index.js";
+import { createMockProvider } from "../packages/investigation/dist/index.js";
 import { ScanStorage } from "../packages/storage/dist/index.js";
 import fixtures from "./intelligence-fixtures.json" with { type: "json" };
 
@@ -25,7 +26,40 @@ let app;
 async function start() {
   storage = new ScanStorage({ filename });
   const jobs = new ScanScheduler(storage);
-  app = createLocalApi({ storage, jobs, token, allowedRoots: [root], port: 0 });
+  const investigationProvider = createMockProvider(async ({ context }) => {
+    const data = JSON.parse(context);
+    return {
+      text: JSON.stringify(
+        !data.toolEvents
+          ? {
+              tool: {
+                name: "get_supporting_evidence",
+                arguments: { citation: "R1" },
+              },
+            }
+          : {
+              status: "answered",
+              claims: [
+                {
+                  kind: "observation",
+                  text: data.earlierQuestions?.length
+                    ? "This follow-up uses the original scan."
+                    : "The fixture contains a static finding.",
+                  citations: ["R1"],
+                },
+              ],
+            },
+      ),
+    };
+  }, true);
+  app = createLocalApi({
+    storage,
+    jobs,
+    token,
+    allowedRoots: [root],
+    port: 0,
+    investigationProvider,
+  });
   registerDashboard(app, dist);
   return app.listen({ port: 0, host: "127.0.0.1" });
 }
@@ -37,6 +71,16 @@ async function authenticate(page, url) {
   await page
     .getByRole("heading", { name: "Registered repositories" })
     .waitFor();
+}
+
+async function completedAfter(id, sequence) {
+  for (let tries = 0; tries < 100; tries++) {
+    const job = storage.listScans({ repositoryId: id, limit: 1 })[0];
+    if (job && job.sequence > sequence && job.status === "COMPLETED")
+      return job;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  throw new Error("Expected a new completed production scan.");
 }
 
 try {
@@ -80,6 +124,22 @@ try {
     .waitFor();
   await page.getByRole("heading", { name: "Overview", exact: true }).waitFor();
   await page.getByText("Parsed source", { exact: true }).waitFor();
+  const registered = storage.listRepositories()[0];
+  assert(registered);
+  const initial = storage.listScans({
+    repositoryId: registered.id,
+    limit: 1,
+  })[0];
+  assert(initial);
+  await page
+    .getByRole("button", { name: "Incremental scan", exact: true })
+    .click();
+  const warm = await completedAfter(registered.id, initial.sequence);
+  await page.getByText(/Reused source observations: [1-9]/).waitFor();
+  const fullSnapshot = storage.getSnapshot(initial.id);
+  const warmSnapshot = storage.getSnapshot(warm.id);
+  assert.deepEqual(warmSnapshot.graph, fullSnapshot.graph);
+  assert.deepEqual(warmSnapshot.findings, fullSnapshot.findings);
   const graphStart = performance.now();
   await page.getByRole("link", { name: "Architecture", exact: true }).click();
   await page.getByRole("heading", { name: "Graph canvas" }).waitFor();
@@ -123,13 +183,62 @@ try {
     .click();
   await page.getByRole("heading", { name: "Source evidence" }).waitFor();
   await page
+    .getByRole("button", { name: "Explain this finding", exact: true })
+    .click();
+  await page
+    .getByRole("heading", { name: "Investigate this scan", exact: true })
+    .waitFor();
+  await page.getByRole("button", { name: "Investigate", exact: true }).click();
+  await page.getByText("The fixture contains a static finding.").waitFor();
+  await page
+    .getByText(/Model tool requests: get_supporting_evidence/)
+    .waitFor();
+  await page
+    .getByLabel("Question", { exact: true })
+    .fill("What does the original finding show?");
+  await page
+    .getByRole("button", { name: "Ask follow-up", exact: true })
+    .click();
+  await page.getByText("This follow-up uses the original scan.").waitFor();
+  await page
+    .getByRole("button", { name: "Open finding 1", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Back to all findings", exact: true })
+    .waitFor();
+  await page
     .getByRole("link", { name: "Impact analysis", exact: true })
     .click();
   await page
     .getByRole("heading", { name: "Potential static impact" })
     .waitFor();
   await page.getByRole("link", { name: "Scan history", exact: true }).click();
-  await page.getByRole("button", { name: "Open scan" }).waitFor();
+  await page.getByRole("button", { name: "Open scan" }).first().waitFor();
+  await page.getByRole("link", { name: "Repositories", exact: true }).click();
+  await page.getByRole("button", { name: "Enable monitoring" }).click();
+  const monitorBaseline = await completedAfter(registered.id, warm.sequence);
+  await mkdir(join(root, "monitor-added"));
+  await writeFile(
+    join(root, "monitor-added", "feature.ts"),
+    "export const observed = true;\n",
+  );
+  const changed = await completedAfter(registered.id, monitorBaseline.sequence);
+  await page
+    .getByRole("link", { name: "Architecture changes", exact: true })
+    .click();
+  await page.getByLabel("Before snapshot").selectOption(monitorBaseline.id);
+  await page.getByLabel("After snapshot").selectOption(changed.id);
+  await page
+    .getByText("monitor-added/feature.ts", { exact: false })
+    .first()
+    .waitFor();
+  await page.getByRole("link", { name: "Repositories", exact: true }).click();
+  await page.getByRole("button", { name: "Pause monitoring" }).click();
+  await page.getByRole("button", { name: "Resume monitoring" }).waitFor();
+  await page.getByRole("button", { name: "Resume monitoring" }).click();
+  await page.getByRole("button", { name: "Pause monitoring" }).waitFor();
+  await page.getByRole("button", { name: "Stop monitoring" }).click();
+  await page.getByRole("button", { name: "Enable monitoring" }).waitFor();
 
   await app.close();
   storage.close();
@@ -139,8 +248,9 @@ try {
     .getByRole("button", { name: /stacksentry-browser-/ })
     .first()
     .click();
+  await page.getByRole("button", { name: "Enable monitoring" }).waitFor();
   await page.getByRole("link", { name: "Scan history", exact: true }).click();
-  await page.getByRole("button", { name: "Open scan" }).click();
+  await page.getByRole("button", { name: "Open scan" }).first().click();
   await page.getByText("Parsed source", { exact: true }).waitFor();
   const data = storage.listRepositories()[0];
   assert(data);

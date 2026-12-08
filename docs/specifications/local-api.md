@@ -33,3 +33,11 @@ The node routes also expose `/transitive` for bounded dependency and dependent d
 ## Live events
 
 Use versioned envelopes with scan identity, timestamp, status, and optional sanitized stage progress. Send the current durable state when connecting and close on a terminal state. Send heartbeats while open. Close slow connections instead of buffering arbitrarily. Bound simultaneous subscribers and remove listeners when clients disconnect. Reconnection refreshes current state without replaying every lost event or inventing percentages.
+
+## Continuous analysis and investigations
+
+POST `/scans` accepts `mode` as `full` or `incremental`. An omission selects full mode. GET `/scans/:id/report` includes the selected mode and worker cache statistics for new results.
+
+GET `/repositories/:id/monitoring` reports session mode, watch health, pending reconciliation, and the latest completed or active scan. POST to the `/start`, `/stop`, `/pause` and `/resume` suffixes to control monitoring. Monitoring uses the scheduler and does not reopen automatically after restart. GET `/scans/:id/compare?target=<scan-id>` compares two scans owned by the same authorized repository. Use `offset` and `limit` to page changes. Incomplete or incompatible input returns a reason without semantic change counts.
+
+Provider discovery, exact disclosure preview, tool execution bounds, and conversation continuation use the [investigation API](ai-intelligence.md#validation-and-operation).

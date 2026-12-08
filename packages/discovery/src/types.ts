@@ -3,6 +3,10 @@ export interface DiscoveryOptions {
   maxDepth?: number;
   signal?: AbortSignal;
   directoryIgnore?: DirectoryIgnorePolicy;
+  onDirectory?: (
+    path: string,
+    ignore: DirectoryIgnoreMatcher | undefined,
+  ) => boolean;
 }
 
 export type DirectoryIgnoreMatcher = (
@@ -32,6 +36,7 @@ export interface DiscoveryWarning {
     | "FILE_LIMIT"
     | "DEPTH_LIMIT"
     | "ENTRY_LIMIT"
+    | "DIRECTORY_LIMIT"
     | IgnoreWarning;
 }
 

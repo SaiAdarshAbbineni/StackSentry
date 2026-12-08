@@ -9,7 +9,9 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
+    "@stacksentry/core": "workspace:*",
     "@stacksentry/jobs": "workspace:*",
+    "@stacksentry/investigation": "workspace:*",
     "@stacksentry/storage": "workspace:*",
     "@stacksentry/graph": "workspace:*",
     "fastify": "5.12.8"

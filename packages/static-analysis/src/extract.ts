@@ -1,5 +1,9 @@
 import ts from "typescript";
-import type { ImportReference, SourceEvidence, SourceModule } from "./types.js";
+import type {
+  ImportReference,
+  SourceEvidence,
+  SourceObservations,
+} from "./types.js";
 
 const methods = new Set([
   "GET",
@@ -14,10 +18,6 @@ type Evidence = (
   node: ts.Node,
   category: SourceEvidence["category"],
 ) => SourceEvidence;
-type Resolve = (
-  file: string,
-  specifier: string | null,
-) => ImportReference["resolution"];
 
 function nameOf(node: ts.Node | undefined): string | null {
   return node &&
@@ -132,9 +132,8 @@ function objectProperty(
 export function extract(
   source: ts.SourceFile,
   nodes: readonly ts.Node[],
-  resolve: Resolve,
-): SourceModule {
-  const result: SourceModule = {
+): SourceObservations {
+  const result: SourceObservations = {
     path: source.fileName,
     declarationFile: source.isDeclarationFile,
     imports: [],
@@ -242,7 +241,6 @@ export function extract(
       specifier,
       typeOnly,
       bindings,
-      resolution: resolve(source.fileName, specifier),
       evidence: evidence(node, "import"),
     });
   }

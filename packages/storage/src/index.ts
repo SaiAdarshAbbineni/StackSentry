@@ -59,6 +59,7 @@ function scan(row: Row): ScanRecord {
     finishedAt: row.finished_at === null ? null : Number(row.finished_at),
     failureCode: row.failure_code === null ? null : String(row.failure_code),
     configuration: {
+      ...(row.mode === "incremental" ? { mode: "incremental" } : {}),
       ...(row.max_files === null ? {} : { maxFiles: Number(row.max_files) }),
       ...(row.max_depth === null ? {} : { maxDepth: Number(row.max_depth) }),
     },
@@ -309,11 +310,21 @@ export class ScanStorage {
           configuration.maxDepth === undefined
             ? null
             : integer(configuration.maxDepth, 0, 256);
+        const mode = configuration.mode ?? "full";
+        if (mode !== "full" && mode !== "incremental")
+          throw new StorageError("INVALID", "Invalid scan mode.");
         const row = this.#db
           .prepare(
-            "INSERT INTO scans(id,repository_id,status,max_files,max_depth,created_at) VALUES (?,?,'QUEUED',?,?,?) RETURNING *",
+            "INSERT INTO scans(id,repository_id,status,max_files,max_depth,created_at,mode) VALUES (?,?,'QUEUED',?,?,?,?) RETURNING *",
           )
-          .get(randomUUID(), repositoryId, maxFiles, maxDepth, Date.now());
+          .get(
+            randomUUID(),
+            repositoryId,
+            maxFiles,
+            maxDepth,
+            Date.now(),
+            mode,
+          );
         if (!row)
           throw new StorageError(
             "DATABASE",

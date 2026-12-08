@@ -1,4 +1,3 @@
-import { Worker } from "node:worker_threads";
 import { isSnapshot, StorageError } from "@stacksentry/storage";
 import type {
   ScanConfiguration,
@@ -9,6 +8,7 @@ import type {
 } from "@stacksentry/storage";
 import { readProgress, record } from "./protocol.js";
 import type { JobEvent, WorkerTask, WorkerTransport } from "./protocol.js";
+import { ScanWorkerPool } from "./worker-pool.js";
 export type { JobEvent, WorkerTask, WorkerTransport } from "./protocol.js";
 
 export interface SchedulerOptions {
@@ -52,6 +52,7 @@ export class ScanScheduler {
   readonly #timeoutMs: number;
   readonly #graceMs: number;
   readonly #spawn: (task: WorkerTask) => WorkerTransport;
+  readonly #pool = new ScanWorkerPool();
   readonly #release: () => void;
   readonly #authorize: ((root: string) => boolean) | undefined;
   #stopped = false;
@@ -66,14 +67,7 @@ export class ScanScheduler {
     this.#timeoutMs = bounded(options.timeoutMs ?? 120_000, 1, 3_600_000);
     this.#graceMs = bounded(options.cancellationGraceMs ?? 2_000, 1, 30_000);
     this.#authorize = options.authorizeRoot;
-    this.#spawn =
-      options.spawn ??
-      ((workerData) =>
-        new Worker(new URL("./worker.js", import.meta.url), {
-          workerData,
-          execArgv: [],
-          resourceLimits: { maxOldGenerationSizeMb: 384 },
-        }));
+    this.#spawn = options.spawn ?? ((task) => this.#pool.start(task));
     this.#release = storage.acquireCoordinator();
     try {
       storage.recoverInterrupted();
@@ -145,14 +139,20 @@ export class ScanScheduler {
     return true;
   }
 
-  stop(): Promise<void> {
+  forgetRepository(repositoryId: string): void {
+    this.#pool.forget(repositoryId);
+  }
+
+  async stop(): Promise<void> {
     this.#stopped = true;
     for (const active of this.#active.values()) this.#request(active, "cancel");
-    if (this.#active.size === 0) {
+    if (this.#active.size > 0)
+      await new Promise<void>((resolve) => this.#idleListeners.add(resolve));
+    try {
+      await this.#pool.close();
+    } finally {
       this.#release();
-      return Promise.resolve();
     }
-    return new Promise((resolve) => this.#idleListeners.add(resolve));
   }
 
   #request(active: Active, reason: "cancel" | "timeout"): void {
@@ -193,6 +193,7 @@ export class ScanScheduler {
           continue;
         }
         const worker = this.#spawn({
+          repositoryId: repository.id,
           root: repository.root,
           configuration: job.configuration,
         });
@@ -258,7 +259,6 @@ export class ScanScheduler {
         );
       this.#pump();
       if (this.#active.size === 0) {
-        if (this.#stopped) this.#release();
         for (const resolve of this.#idleListeners) resolve();
         this.#idleListeners.clear();
       }

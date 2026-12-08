@@ -37,6 +37,10 @@ export const migrations: readonly Migration[] = [
     ) STRICT;
   `,
   },
+  {
+    version: 2,
+    sql: "ALTER TABLE scans ADD COLUMN mode TEXT NOT NULL DEFAULT 'full' CHECK (mode IN ('full','incremental'));",
+  },
 ];
 
 export function transaction<T>(database: DatabaseSync, run: () => T): T {
