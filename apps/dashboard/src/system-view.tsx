@@ -1,0 +1,491 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { boolean, evidence, list, number, object, string } from "./api.js";
+import type { Api } from "./api.js";
+
+function entity(value: unknown) {
+  const item = object(value);
+  return {
+    id: string(item.id),
+    kind: string(item.kind),
+    label: string(item.label),
+    graphId: typeof item.graphId === "string" ? item.graphId : undefined,
+  };
+}
+function coordinates(value: unknown) {
+  const item = object(value);
+  return (
+    string(item.file) +
+    ":" +
+    String(number(item.line)) +
+    ":" +
+    String(number(item.column))
+  );
+}
+function locations(
+  data: Record<string, unknown>,
+  field: string,
+  source: string,
+) {
+  return [
+    ...list(data[field], coordinates),
+    ...list(data[source], (item) => evidence(item).location),
+  ];
+}
+function paging(data: Record<string, unknown>) {
+  return data.next === null ? null : number(data.next);
+}
+
+export function SystemView({
+  api,
+  scanId,
+  inspect,
+}: {
+  api: Api;
+  scanId: string;
+  inspect: (id: string) => void;
+}) {
+  const [trail, setTrail] = useState([{ id: "system", label: "System" }]);
+  const [offset, setOffset] = useState(0);
+  const [edgeOffset, setEdgeOffset] = useState(0);
+  const [findingOffset, setFindingOffset] = useState(0);
+  const [finding, setFinding] = useState("");
+  const [file, setFile] = useState("");
+  const current = trail.at(-1)?.id ?? "system";
+  const prefix = "/scans/" + scanId + "/system";
+  const system = useQuery({
+    queryKey: ["system", scanId, current, offset],
+    retry: false,
+    queryFn: () =>
+      api(
+        prefix + "?parent=" + encodeURIComponent(current) + "&offset=" + offset,
+        (value) => {
+          const data = object(value);
+          return {
+            status: string(data.status),
+            parent: entity(data.parent),
+            entities: number(data.entityCount),
+            relationships: number(data.relationshipCount),
+            findings: number(data.findingCount),
+            warnings: list(data.warnings, string),
+            next: paging(data),
+            locations: locations(data, "sources", "evidence"),
+            children: list(data.items, (entry) => ({
+              ...entity(entry),
+              expandable: boolean(object(entry).expandable),
+            })),
+          };
+        },
+      ),
+  });
+  const relationships = useQuery({
+    queryKey: ["system-relationships", scanId, current, edgeOffset],
+    enabled: !!system.data,
+    queryFn: () =>
+      api(
+        prefix +
+          "/relationships?offset=" +
+          edgeOffset +
+          (current === "system"
+            ? ""
+            : "&entity=" + encodeURIComponent(current)),
+        (value) => {
+          const data = object(value);
+          return {
+            next: paging(data),
+            items: list(data.items, (entry) => {
+              const edge = object(entry);
+              return {
+                id: string(edge.id),
+                kind: string(edge.kind),
+                certainty: string(edge.certainty),
+                from: string(edge.fromLabel),
+                to: string(edge.toLabel),
+                count: number(edge.count),
+              };
+            }),
+          };
+        },
+      ),
+  });
+  const findings = useQuery({
+    queryKey: ["system-findings", scanId, findingOffset],
+    enabled: !!system.data?.findings,
+    queryFn: () =>
+      api(prefix + "/findings?offset=" + findingOffset, (value) => {
+        const data = object(value);
+        return {
+          next: paging(data),
+          items: list(data.items, (entry) => {
+            const item = object(entry);
+            return {
+              id: string(item.id),
+              title: string(item.title),
+              certainty: string(item.certainty),
+              rule: string(item.ruleId),
+            };
+          }),
+        };
+      }),
+  });
+  const context = useQuery({
+    queryKey: ["system-context", scanId, finding],
+    enabled: !!finding,
+    queryFn: () =>
+      api(
+        prefix + "/context?finding=" + encodeURIComponent(finding),
+        (value) => {
+          const data = object(value);
+          return {
+            guidance: string(object(data.finding).investigation),
+            limitations: list(data.limitations, string),
+            entities: list(data.entities, entity),
+            locations: locations(data, "configuration", "source"),
+            related: list(data.related, (item) => string(object(item).title)),
+            impact:
+              data.potentialImpact === undefined
+                ? undefined
+                : list(data.potentialImpact, (item) => string(object(item).id)),
+          };
+        },
+      ),
+  });
+  const infrastructure = useQuery({
+    queryKey: ["system-infrastructure", scanId, file],
+    enabled: !!system.data,
+    queryFn: () =>
+      api(
+        prefix +
+          "/infrastructure" +
+          (file ? "?file=" + encodeURIComponent(file) : ""),
+        (value) => {
+          const data = object(value);
+          const deployment =
+            data.deployment === undefined ? undefined : object(data.deployment);
+          const dockerfile =
+            data.dockerfile === undefined ? undefined : object(data.dockerfile);
+          const selected =
+            data.selected === undefined ? undefined : object(data.selected);
+          return {
+            files: list(data.files, string),
+            selection: selected ? string(selected.status) : undefined,
+            bindings: selected
+              ? list(selected.services, (value) => {
+                  const service = object(value);
+                  return {
+                    name: string(service.name),
+                    association: string(service.association),
+                    module:
+                      typeof service.moduleLabel === "string"
+                        ? service.moduleLabel
+                        : undefined,
+                    mode: string(service.networkMode),
+                    networks: list(service.networks, string),
+                  };
+                })
+              : [],
+            services: deployment
+              ? list(deployment.services, (value) => {
+                  const item = object(value);
+                  return {
+                    name: string(item.name),
+                    location: coordinates(item.position),
+                    image:
+                      typeof item.image === "string" ? item.image : undefined,
+                    profiles: list(item.profiles, string),
+                    networks: list(item.networks, string),
+                    aliases:
+                      item.networkAliases === undefined
+                        ? []
+                        : list(item.networkAliases, (value) => {
+                            const alias = object(value);
+                            return (
+                              string(alias.alias) +
+                              " on " +
+                              string(alias.network)
+                            );
+                          }),
+                    environment: list(item.environment, string),
+                    environmentFiles: number(item.environmentFiles),
+                    ports: list(item.ports, (value) => {
+                      const port = object(value);
+                      return {
+                        target: number(port.target),
+                        protocol: string(port.protocol),
+                        published:
+                          typeof port.published === "number"
+                            ? port.published
+                            : undefined,
+                        host:
+                          typeof port.host === "string" ? port.host : undefined,
+                      };
+                    }),
+                  };
+                })
+              : [],
+            stages: dockerfile
+              ? list(dockerfile.stages, (value) => {
+                  const stage = object(value);
+                  return {
+                    name:
+                      typeof stage.name === "string"
+                        ? stage.name
+                        : "Build stage",
+                    location: coordinates(stage.position),
+                    image:
+                      typeof stage.image === "string" ? stage.image : undefined,
+                    command: boolean(stage.command),
+                    entrypoint: boolean(stage.entrypoint),
+                    exposed: list(stage.exposed, (entry) =>
+                      number(object(entry).port),
+                    ),
+                  };
+                })
+              : [],
+          };
+        },
+      ),
+  });
+  function navigate(next: typeof trail) {
+    setTrail(next);
+    setOffset(0);
+    setEdgeOffset(0);
+  }
+  if (system.isPending)
+    return <p role="status">Loading system architecture…</p>;
+  if (!system.data)
+    return (
+      <p className="notice">
+        System architecture is unavailable for this scan. Open the detailed
+        graph to inspect its stored data.
+      </p>
+    );
+  const model = system.data;
+  return (
+    <>
+      <section className="panel">
+        <h2>System architecture</h2>
+        <p>
+          {model.entities} entities · {model.relationships} relationships ·{" "}
+          {model.findings} system findings
+        </p>
+        <p className="muted">
+          Static observations and declared configuration. Runtime state is
+          unknown.
+        </p>
+        {model.status !== "completed" && (
+          <p className="notice">
+            The system view is incomplete. {model.warnings.join(", ")}
+          </p>
+        )}
+        <nav className="toolbar" aria-label="Architecture levels">
+          {trail.map((item, index) => (
+            <button
+              key={item.id}
+              disabled={index === trail.length - 1}
+              onClick={() => navigate(trail.slice(0, index + 1))}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+        <h3>{model.parent.label}</h3>
+        {model.parent.graphId && (
+          <button
+            onClick={() => {
+              if (model.parent.graphId) inspect(model.parent.graphId);
+            }}
+          >
+            Inspect detailed entity
+          </button>
+        )}
+        {model.locations.map((item) => (
+          <p key={item}>
+            <code>{item}</code>
+          </p>
+        ))}
+        {!model.children.length && (
+          <p className="muted">No child entities are recorded.</p>
+        )}
+        <ul>
+          {model.children.map((child) => (
+            <li key={child.id}>
+              <button onClick={() => navigate([...trail, child])}>
+                {child.label}
+              </button>{" "}
+              {child.kind.toLowerCase().replaceAll("_", " ")}{" "}
+              {child.expandable && "· Expand"}
+            </li>
+          ))}
+        </ul>
+        {offset > 0 && (
+          <button onClick={() => setOffset(Math.max(0, offset - 25))}>
+            Previous entities
+          </button>
+        )}
+        {model.next !== null && (
+          <button onClick={() => setOffset(offset + 25)}>More entities</button>
+        )}
+      </section>
+      <section className="panel">
+        <h2>Relationships</h2>
+        {relationships.data?.items.map((edge) => (
+          <p key={edge.id}>
+            {edge.from} → {edge.to}{" "}
+            <small>
+              {edge.kind.replaceAll("_", " ").toLowerCase()} · {edge.certainty}{" "}
+              · {edge.count} observations
+            </small>
+          </p>
+        ))}
+        {relationships.data?.items.length === 0 && (
+          <p className="muted">No relationships in this scope.</p>
+        )}
+        {edgeOffset > 0 && (
+          <button onClick={() => setEdgeOffset(Math.max(0, edgeOffset - 25))}>
+            Previous relationships
+          </button>
+        )}
+        {typeof relationships.data?.next === "number" && (
+          <button onClick={() => setEdgeOffset(edgeOffset + 25)}>
+            More relationships
+          </button>
+        )}
+      </section>
+      {!!infrastructure.data?.files.length && (
+        <section className="panel">
+          <h2>Infrastructure observations</h2>
+          <label>
+            Infrastructure file
+            <select
+              value={file}
+              onChange={(event) => setFile(event.target.value)}
+            >
+              <option value="">Choose a file</option>
+              {infrastructure.data.files.map((item) => (
+                <option key={item}>{item}</option>
+              ))}
+            </select>
+          </label>
+          {infrastructure.data.selection && (
+            <p>Selected deployment · {infrastructure.data.selection}</p>
+          )}
+          {infrastructure.data.services.map((service) => (
+            <div key={service.name} className="finding">
+              <h3>{service.name}</h3>
+              <code>{service.location}</code>
+              {service.image && (
+                <p>
+                  Image <code>{service.image}</code>
+                </p>
+              )}
+              {service.ports.map((port, index) => (
+                <p key={index}>
+                  Container {port.target}/{port.protocol}
+                  {port.published !== undefined &&
+                    ` · Host ${port.host ? port.host + ":" : ""}${port.published}`}
+                </p>
+              ))}
+              {!!service.networks.length && (
+                <p>Networks {service.networks.join(", ")}</p>
+              )}
+              {!!service.aliases.length && (
+                <p>Aliases {service.aliases.join(", ")}</p>
+              )}
+              {infrastructure.data.bindings
+                .filter(({ name }) => name === service.name)
+                .map((binding) => (
+                  <div key={binding.name}>
+                    <p>
+                      Application association · {binding.association}
+                      {binding.module ? " · " + binding.module : ""}
+                    </p>
+                    <p>
+                      Network context · {binding.mode}
+                      {binding.networks.length
+                        ? " · " + binding.networks.join(", ")
+                        : ""}
+                    </p>
+                  </div>
+                ))}
+              {!!service.profiles.length && (
+                <p>Profiles {service.profiles.join(", ")}</p>
+              )}
+              {!!service.environment.length && (
+                <p>Environment names {service.environment.join(", ")}</p>
+              )}
+              {!!service.environmentFiles && (
+                <p>Environment files declared: {service.environmentFiles}</p>
+              )}
+            </div>
+          ))}
+          {infrastructure.data.stages.map((stage) => (
+            <div key={stage.location} className="finding">
+              <h3>{stage.name}</h3>
+              <code>{stage.location}</code>
+              {stage.image && <p>Base {stage.image}</p>}
+              {!!stage.exposed.length && (
+                <p>Container ports {stage.exposed.join(", ")}</p>
+              )}
+              <p>
+                {[
+                  stage.entrypoint && "Entrypoint declared",
+                  stage.command && "Command declared",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            </div>
+          ))}
+        </section>
+      )}
+      {!!model.findings && (
+        <section className="panel">
+          <h2>System findings</h2>
+          {findings.data?.items.map((item) => (
+            <p key={item.id}>
+              <button onClick={() => setFinding(item.id)}>{item.title}</button>{" "}
+              {item.certainty}
+            </p>
+          ))}
+          {findingOffset > 0 && (
+            <button
+              onClick={() => setFindingOffset(Math.max(0, findingOffset - 25))}
+            >
+              Previous findings
+            </button>
+          )}
+          {typeof findings.data?.next === "number" && (
+            <button onClick={() => setFindingOffset(findingOffset + 25)}>
+              More findings
+            </button>
+          )}
+          {context.data && (
+            <div className="finding">
+              <h3>Investigation context</h3>
+              <p>{context.data.guidance}</p>
+              {context.data.entities.map((item) => (
+                <p key={item.id}>{item.label}</p>
+              ))}
+              {context.data.locations.map((item) => (
+                <p key={item}>
+                  <code>{item}</code>
+                </p>
+              ))}
+              {context.data.related.map((item, index) => (
+                <p key={index}>{item}</p>
+              ))}
+              {context.data.impact !== undefined && (
+                <p>
+                  Potential detailed-graph dependents shown ·{" "}
+                  {context.data.impact.length}
+                </p>
+              )}
+              <p className="muted">{context.data.limitations.join(" ")}</p>
+            </div>
+          )}
+        </section>
+      )}
+    </>
+  );
+}

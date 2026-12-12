@@ -27,6 +27,7 @@ import {
 import type { Api, Scan } from "./api.js";
 import { InvestigateView } from "./investigate-view.js";
 import { Changes, Monitoring } from "./continuous-view.js";
+import { SystemView } from "./system-view.js";
 import type { InvestigationFocus } from "./investigate-view.js";
 import "./style.css";
 
@@ -222,6 +223,7 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
   const [repo, setRepo] = useState("");
   const [selected, setSelected] = useState("");
   const [focus, setFocus] = useState("");
+  const [detailedScan, setDetailedScan] = useState("");
   const [findingFocus, setFindingFocus] = useState("");
   const [questionFocus, setQuestionFocus] = useState<
     (InvestigationFocus & { scanId: string }) | undefined
@@ -538,20 +540,50 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
           (job ? <Overview key={job.id} api={api} job={job} /> : <Empty />)}
         {(view === "graph" || view === "dependencies" || view === "impact") &&
           (canRead && job ? (
-            <Suspense
-              fallback={<p role="status">Loading architecture explorer…</p>}
-            >
-              <GraphView
-                key={job.id}
-                api={api}
-                scanId={job.id}
-                focus={focus}
-                mode={view}
-                investigate={(nodeId, category, question) =>
-                  investigate({ nodeId, category, question })
-                }
-              />
-            </Suspense>
+            <>
+              {view === "graph" && (
+                <div className="toolbar">
+                  <button
+                    aria-pressed={!focus && detailedScan !== job.id}
+                    onClick={() => {
+                      setFocus("");
+                      setDetailedScan("");
+                    }}
+                  >
+                    System view
+                  </button>
+                  <button
+                    aria-pressed={!!focus || detailedScan === job.id}
+                    onClick={() => setDetailedScan(job.id)}
+                  >
+                    Detailed graph
+                  </button>
+                </div>
+              )}
+              {view === "graph" && !focus && detailedScan !== job.id ? (
+                <SystemView
+                  key={job.id}
+                  api={api}
+                  scanId={job.id}
+                  inspect={(id) => setFocus(id)}
+                />
+              ) : (
+                <Suspense
+                  fallback={<p role="status">Loading architecture explorer…</p>}
+                >
+                  <GraphView
+                    key={job.id}
+                    api={api}
+                    scanId={job.id}
+                    focus={focus}
+                    mode={view}
+                    investigate={(nodeId, category, question) =>
+                      investigate({ nodeId, category, question })
+                    }
+                  />
+                </Suspense>
+              )}
+            </>
           ) : (
             <Empty job={job} />
           ))}

@@ -61,9 +61,22 @@ export type ConfigurationIndicator =
       kind: "listen-port";
       port: number;
       binding: string;
+      host?: "loopback" | "all-interfaces" | "unsupported";
+      constant?: SourceEvidence;
+      conditional?: true;
       evidence: SourceEvidence;
     }
-  | { kind: "base-url"; origin: string; evidence: SourceEvidence };
+  | {
+      kind: "listen-unresolved";
+      binding: string;
+      variable?: string;
+      evidence: SourceEvidence;
+    }
+  | {
+      kind: "base-url" | "vite-proxy";
+      origin: string;
+      evidence: SourceEvidence;
+    };
 
 export interface SourceModule {
   path: string;

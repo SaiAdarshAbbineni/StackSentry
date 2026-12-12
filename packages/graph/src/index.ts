@@ -232,7 +232,9 @@ export function buildArchitectureGraph(input: GraphInput): ArchitectureGraph {
           ? config.name
           : config.kind === "listen-port"
             ? String(config.port)
-            : config.origin;
+            : config.kind === "listen-unresolved"
+              ? "Unresolved listener"
+              : config.origin;
       const id = graphId("CONFIGURATION_REFERENCE", proof.id);
       node("CONFIGURATION_REFERENCE", id, {
         label,

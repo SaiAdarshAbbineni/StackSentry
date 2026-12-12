@@ -59,3 +59,18 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Verify compiled intelligence
+        run: node tools/verify-intelligence.mjs
+
+      - name: Verify compiled platform
+        run: node tools/verify-platform.mjs
+
+      - name: Verify compiled API
+        run: node tools/verify-local-api.mjs
+
+      - name: Verify system architecture fixtures
+        run: node tools/verify-system.mjs
+
+      - name: Verify deployment contracts and evaluation fixtures
+        run: node tools/verify-deployment.mjs

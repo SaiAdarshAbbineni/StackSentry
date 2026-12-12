@@ -1,0 +1,8 @@
+{
+  "name": "@demo/web",
+  "private": true,
+  "dependencies": {
+    "@demo/shared": "workspace:*",
+    "react": "^19.0.0"
+  }
+}

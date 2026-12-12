@@ -54,3 +54,7 @@ M5 and M6 have a runnable implementation. The standard test suite and backend ve
 ## Architecture investigations and incremental analysis
 
 The optional investigation path supports bounded local model tools, follow-up questions, and validated citations from one stored scan. The worker scheduler supports full and incremental modes with isolated caches. Opt-in monitoring feeds the existing queue, and the dashboard compares compatible stored snapshots. See the [M7/M8 execution checklist](ai-incremental-execution.md) for verification and residual limitations.
+
+## Advanced architecture intelligence
+
+M9 adds a navigable system view, static Dockerfile and Compose observations, exact package policy checks, module environment-variable contracts, and an opt-in standalone deployment model with scoped port, origin, hostname and direct-route advisories. Effective Compose overlays, runtime networking, automatic strong entry-point binding, broader policy types, and hosted verification remain open. [M9 execution checklist](architecture-intelligence-execution.md) · [Hardening checkpoint](architecture-hardening-execution.md)

@@ -12,6 +12,10 @@ import type {
 import { profileRepository } from "./repository-profile.js";
 import type { RepositoryProfile } from "./repository-profile.js";
 import { analyzeRepositoryProfile } from "./static-analysis.js";
+import { analyzeInfrastructure } from "./infrastructure.js";
+import { deriveSystem } from "./system-model.js";
+import { readArchitecturePolicy } from "./system-policy.js";
+import type { SystemModel } from "./system-types.js";
 
 const stageNames = [
   "discovery",
@@ -46,6 +50,7 @@ export interface ScanReport {
   graph: GraphSnapshot | null;
   graphSummary: { nodes: number; edges: number } | null;
   diagnostics: DiagnosticResult | null;
+  system?: SystemModel;
   evidence: GraphEvidence[];
   warnings: { stage: ScanStage; code: string }[];
   warningCount: number;
@@ -104,6 +109,7 @@ export async function scanRepository(
   let staticAnalysis: StaticAnalysisResult | null = null;
   let graph: GraphSnapshot | null = null;
   let diagnostics: DiagnosticResult | null = null;
+  let system: SystemModel | undefined;
   start("discovery");
   try {
     profile = await profileRepository(root, discoveryOptions, (status) => {
@@ -142,6 +148,20 @@ export async function scanRepository(
           ...(signal ? { signal } : {}),
         });
         graph = architecture.serialize();
+        if (graph.status !== "cancelled" && !signal?.aborted) {
+          const paths = profile.files.map(({ path }) => path);
+          const [infrastructure, policy] = await Promise.all([
+            analyzeInfrastructure(profile.root, paths, signal),
+            readArchitecturePolicy(profile.root, paths, signal),
+          ]);
+          system = deriveSystem(
+            graph,
+            staticAnalysis,
+            infrastructure,
+            policy,
+            signal,
+          );
+        }
         finish(graph.status);
         if (graph.status !== "cancelled" && !signal?.aborted) {
           start("diagnostics");
@@ -223,6 +243,7 @@ export async function scanRepository(
       ? { nodes: graph.nodes.length, edges: graph.edges.length }
       : null,
     diagnostics,
+    ...(system ? { system } : {}),
     evidence: [...evidence.values()],
     warnings,
     warningCount:

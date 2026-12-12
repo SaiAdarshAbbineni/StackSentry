@@ -32,6 +32,57 @@ function fixture(
   });
 }
 
+test("distinguishes literal, named constant, conditional and unresolved Express listeners", async () => {
+  const app = 'import express from "express"; const app = express();';
+  const result = await fixture({
+    "literal.ts": app + '\napp.listen(8080, "127.0.0.1");',
+    "constant.ts": app + '\nconst PORT = 8080; app.listen(PORT, "0.0.0.0");',
+    "conditional.ts":
+      app + "\nif (enabled) app.listen(8080); app.listen(9000);",
+    "dynamic.ts": app + "\napp.listen(Number(process.env.PORT));",
+    "shadowed.ts":
+      app +
+      "\nconst PORT = 8080; function run(PORT: number) { app.listen(PORT); }",
+    "other.ts":
+      "function listen(port: number) {} listen(8080); other.listen(8080);",
+  });
+  const configuration = (path: string) =>
+    result.modules.find((module) => module.path === path)?.configuration;
+  expect(configuration("literal.ts")).toEqual([
+    expect.objectContaining({
+      kind: "listen-port",
+      port: 8080,
+      host: "loopback",
+    }),
+  ]);
+  expect(configuration("constant.ts")).toEqual([
+    expect.objectContaining({
+      kind: "listen-port",
+      port: 8080,
+      host: "all-interfaces",
+    }),
+  ]);
+  expect(configuration("constant.ts")?.[0]).toHaveProperty(
+    "constant.start.line",
+    2,
+  );
+  expect(configuration("conditional.ts")).toEqual([
+    expect.objectContaining({
+      kind: "listen-port",
+      port: 8080,
+      conditional: true,
+    }),
+    expect.objectContaining({ kind: "listen-port", port: 9000 }),
+  ]);
+  expect(configuration("dynamic.ts")).toContainEqual(
+    expect.objectContaining({ kind: "listen-unresolved", variable: "PORT" }),
+  );
+  expect(configuration("shadowed.ts")).toEqual([
+    expect.objectContaining({ kind: "listen-unresolved" }),
+  ]);
+  expect(configuration("other.ts")).toEqual([]);
+});
+
 test("extracts bindings, type-only edges, exports and source locations across supported syntax", async () => {
   const sources = {
     "entry.ts": [

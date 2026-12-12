@@ -13,6 +13,7 @@ export function projectScan(
   ]);
   return {
     schemaVersion: 1,
+    ...(report.system ? { system: report.system } : {}),
     report: {
       status: report.status,
       durationMs: report.durationMs,

@@ -26,6 +26,7 @@ interface Monitor {
   mode: "active" | "paused";
   health: "starting" | "healthy" | "degraded";
   watchers: WatchHandle[];
+  watcherGeneration?: object;
   abort: AbortController;
   changes: Set<string>;
   overflow: boolean;
@@ -49,6 +50,7 @@ export class RepositoryMonitoring {
     readonly authorize: (id: string) => RepositoryRecord,
     readonly watchDirectory: WatchDirectory = (directory, listener) =>
       watch(directory, { persistent: false }, listener),
+    readonly directoryInventory: typeof watchableDirectories = watchableDirectories,
   ) {}
 
   status(id: string) {
@@ -139,6 +141,7 @@ export class RepositoryMonitoring {
     clearTimeout(monitor.timer);
     clearInterval(monitor.interval);
     delete monitor.timer;
+    delete monitor.watcherGeneration;
     for (const watcher of monitor.watchers) watcher.close();
     monitor.watchers = [];
   }
@@ -151,7 +154,8 @@ export class RepositoryMonitoring {
       this.#schedule(monitor);
     }, intervalMs);
     monitor.interval.unref();
-    this.#schedule(monitor);
+    if (monitor.refreshing) this.#schedule(monitor);
+    else void this.#reconcile(monitor);
   }
 
   #schedule(monitor: Monitor, delay = debounceMs): void {
@@ -193,17 +197,20 @@ export class RepositoryMonitoring {
       this.authorize(id);
       if (monitor.reload) {
         monitor.reload = false;
-        const { directories, complete } = await watchableDirectories(
-          root,
-          signal,
-        );
-        if (signal.aborted) return;
         const next: WatchHandle[] = [];
+        const generation = {};
+        const isCurrent = () =>
+          !signal.aborted && monitor.watcherGeneration === generation;
         try {
+          const { directories, complete } = await this.directoryInventory(
+            root,
+            signal,
+          );
+          if (signal.aborted) return;
           for (const [path, ignore] of directories) {
             const directory = localDirectory(join(root, path));
             const watcher = this.watchDirectory(directory, (event, name) => {
-              if (signal.aborted) return;
+              if (!isCurrent()) return;
               if (
                 !name ||
                 name.length > 4096 ||
@@ -228,20 +235,24 @@ export class RepositoryMonitoring {
                 event === "rename" || name === ".gitignore",
               );
             });
+            next.push(watcher);
             watcher.on("error", () => {
-              if (signal.aborted) return;
+              if (!isCurrent()) return;
               monitor.health = "degraded";
               this.#dirty(monitor);
             });
-            next.push(watcher);
           }
+          monitor.watcherGeneration = generation;
+          for (const watcher of monitor.watchers) watcher.close();
+          monitor.watchers = next;
+          monitor.health = complete && next.length > 0 ? "healthy" : "degraded";
         } catch {
           for (const watcher of next) watcher.close();
-          throw new Error("Watcher registration failed.");
+          if (signal.aborted) return;
+          monitor.health = "degraded";
+          monitor.reload = true;
+          monitor.overflow = true;
         }
-        for (const watcher of monitor.watchers) watcher.close();
-        monitor.watchers = next;
-        monitor.health = complete ? "healthy" : "degraded";
       }
       if (!monitor.overflow && monitor.changes.size === 0) return;
       const mostRecent = this.storage.listScans({

@@ -30,6 +30,96 @@ function references(value: unknown, targets: ReadonlySet<string>): boolean {
   );
 }
 
+function isDeployment(
+  value: unknown,
+  entities: ReadonlySet<string>,
+  evidence: ReadonlySet<string>,
+): boolean {
+  if (
+    !object(value) ||
+    typeof value.file !== "string" ||
+    !["standalone", "incomplete", "unavailable"].some(
+      (status) => status === value.status,
+    ) ||
+    !references(value.evidence, evidence) ||
+    !Array.isArray(value.services) ||
+    value.services.length > 64
+  )
+    return false;
+  return (value.services as unknown[]).every(
+    (service) =>
+      object(service) &&
+      typeof service.id === "string" &&
+      entities.has(service.id) &&
+      typeof service.name === "string" &&
+      references(service.evidence, evidence) &&
+      ["bridge", "host", "unknown"].some(
+        (mode) => mode === service.networkMode,
+      ) &&
+      Array.isArray(service.networks) &&
+      service.networks.length <= 64 &&
+      (service.networks as unknown[]).every(
+        (network) => typeof network === "string",
+      ) &&
+      (service.association === "explicit" || service.association === "potential"
+        ? typeof service.module === "string" && entities.has(service.module)
+        : service.module === undefined &&
+          (service.association === "ambiguous" ||
+            service.association === "unresolved")),
+  );
+}
+
+function isSystem(value: unknown, graphEvidence: ReadonlySet<string>): boolean {
+  if (
+    !object(value) ||
+    value.schemaVersion !== 1 ||
+    !["completed", "partial", "cancelled"].some(
+      (status) => status === value.status,
+    ) ||
+    !object(value.infrastructure)
+  )
+    return false;
+  const entities = ids(value.entities, 12000);
+  const locations = ids(value.sources, 16000);
+  if (
+    !entities ||
+    !locations ||
+    !ids(value.relationships, 16000) ||
+    !ids(value.findings, 256)
+  )
+    return false;
+  const evidence = new Set([...graphEvidence, ...locations]);
+  if (
+    value.deployment !== undefined &&
+    !isDeployment(value.deployment, entities, evidence)
+  )
+    return false;
+  return (
+    (value.entities as unknown[]).every(
+      (item) =>
+        object(item) &&
+        (item.parent === null ||
+          (typeof item.parent === "string" && entities.has(item.parent))) &&
+        references(item.evidence, evidence),
+    ) &&
+    (value.relationships as unknown[]).every(
+      (item) =>
+        object(item) &&
+        typeof item.from === "string" &&
+        typeof item.to === "string" &&
+        entities.has(item.from) &&
+        entities.has(item.to) &&
+        references(item.evidence, evidence),
+    ) &&
+    (value.findings as unknown[]).every(
+      (item) =>
+        object(item) &&
+        references(item.entities, entities) &&
+        references(item.evidence, evidence),
+    )
+  );
+}
+
 export function isSnapshot(value: unknown): value is ScanSnapshot {
   if (!object(value) || value.schemaVersion !== 1 || !object(value.report))
     return false;
@@ -45,6 +135,8 @@ export function isSnapshot(value: unknown): value is ScanSnapshot {
     return false;
   const evidence = ids(value.evidence, 250_000);
   if (!evidence || !ids(value.findings, 2000)) return false;
+  if (value.system !== undefined && !isSystem(value.system, evidence))
+    return false;
   const graph = value.graph;
   let nodes = new Set<string>();
   if (graph !== null) {

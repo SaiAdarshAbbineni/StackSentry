@@ -184,6 +184,24 @@ export function prepareInvestigation(
   const knownEvidence = new Map(
     scope.snapshot.evidence.map((item) => [item.id, item]),
   );
+  const architecture = record(scope.snapshot.system);
+  if (
+    architecture?.schemaVersion === 1 &&
+    Array.isArray(architecture.sources)
+  ) {
+    for (const entry of architecture.sources as unknown[]) {
+      const item = record(entry);
+      if (typeof item?.id === "string" && typeof item.file === "string")
+        knownEvidence.set(item.id, {
+          id: item.id,
+          kind: "source",
+          source: {
+            file: item.file,
+            start: { line: item.line, column: item.column },
+          },
+        });
+    }
+  }
   const refs = new Map<string, Citation>();
   const rows: Record<string, unknown>[] = [];
   const history = [...precedingQuestions.slice(-3)];
@@ -252,6 +270,53 @@ export function prepareInvestigation(
     return value;
   }
   if (mode === "overview") add({ kind: "snapshot-summary", ...summary }, {});
+  if (
+    architecture?.schemaVersion === 1 &&
+    /\b(?:system|service|services|compose|infrastructure|policy|policies|deployment)\b/iu.test(
+      retrievalQuery,
+    )
+  ) {
+    if (
+      Array.isArray(architecture.entities) &&
+      Array.isArray(architecture.relationships)
+    )
+      add(
+        {
+          kind: "system-summary",
+          entityCount: architecture.entities.length,
+          relationshipCount: architecture.relationships.length,
+          incomplete: architecture.status !== "completed",
+        },
+        {},
+      );
+    if (Array.isArray(architecture.findings))
+      for (const item of (architecture.findings as unknown[]).slice(0, 6)) {
+        const finding = record(item);
+        const rules = [
+          "compose-published-port-overlap",
+          "compose-undefined-service",
+          "compose-application-target-port-mismatch",
+          "deployment-origin-mismatch",
+          "deployment-service-hostname-mismatch",
+          "deployment-api-contract-mismatch",
+          "configuration-contract-missing-variable",
+          "policy-forbidden-package-dependency",
+        ];
+        const rule = rules.find((entry) => entry === finding?.ruleId);
+        if (!rule || !Array.isArray(finding?.evidence)) continue;
+        const ids = (finding.evidence as unknown[]).filter(
+          (entry): entry is string => typeof entry === "string",
+        );
+        add(
+          {
+            kind: "system-finding",
+            rule,
+            advisory: finding.certainty === "advisory",
+          },
+          { evidenceIds: ids },
+        );
+      }
+  }
   if (
     !selectedFinding &&
     nodes.size === 0 &&

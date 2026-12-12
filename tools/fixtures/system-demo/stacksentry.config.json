@@ -1,0 +1,26 @@
+{
+  "enabled": true,
+  "forbiddenPackageDependencies": [
+    { "from": "@demo/shared", "to": "@demo/api" }
+  ],
+  "environmentContracts": [
+    { "module": "apps/api/main.ts", "variables": ["APP_LABEL"] }
+  ],
+  "deployment": {
+    "file": "compose.yaml",
+    "bindings": [
+      { "service": "web", "module": "apps/web/main.tsx" },
+      { "service": "api", "module": "apps/api/main.ts", "closedRoutes": true }
+    ],
+    "communications": [
+      {
+        "from": "web",
+        "to": "api",
+        "module": "apps/web/main.tsx",
+        "context": "browser",
+        "method": "GET",
+        "path": "/status"
+      }
+    ]
+  }
+}

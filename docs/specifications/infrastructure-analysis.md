@@ -1,0 +1,13 @@
+# Infrastructure analysis
+
+Read only discovered Dockerfiles and standard Compose filenames through the bounded repository reader. Compose parsing uses YAML 1.2 with strict keys and a bounded syntax tree walk. Inspect syntax nodes directly. Aliases, explicit tags, merges, multiple documents, remote includes, and variable substitution are never resolved by the service.
+
+Process each Compose document separately. Use source line and column evidence. Keep image, build, port, network, volume, dependency, profile and environment-name observations within explicit limits. Command contents, secret values, and environment file contents are outside the projection. Dockerfile EXPOSE describes a declared container port. Compose publishing separately declares a host binding.
+
+Dockerfile extraction covers single-line stage declarations, literal working directories and exposed ports, and supported simple `COPY --from` links. Multiline instructions, heredocs, alternate escape directives, stage conditions, shell expressions, and runtime command arguments are outside its interpretation. Optional image names are filtered, and the redacted scan contains only fixed statuses and aggregate counts.
+
+Compose publishing supports literal short syntax and long mappings containing `target`, `published`, `host_ip`, `protocol`, and optional `name`. Host bindings are limited to IPv4 and unspecified addresses. Port ranges, substitutions and unsupported mapping fields make the deployment incomplete. Overlap checks compare published port, protocol and supported interface scope. Services with profiles or unknown network isolation are excluded from overlap findings. A required dependency can be checked against names in one complete standalone Compose document. Deployment overlays, host-network interactions, and readiness require more operational context.
+
+Use a static reader and parser. An implementation that invokes Docker or executes configuration would violate the repository trust boundary. [YAML API documentation](https://eemeli.org/yaml/)
+
+The selected context supports Compose's implicit default bridge and declared simple bridge networks. Literal aliases are scoped to their declared network. External networks, complex network definitions, custom DNS and hosts configuration and service network modes can yield an unknown context. Host networking is recorded separately. The diagnostic rules do not combine Compose overlays or interpolate environment-derived ports. A deployment profile or command override restricts affected rules, and the browser origin rule requires a single supported published TCP binding. A selected build path is used only as an inventory key.

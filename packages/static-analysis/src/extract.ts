@@ -176,7 +176,9 @@ export function extract(
   const unbound = (name: string) => !bindingCounts.has(name);
   const express = new Map<string, "application" | "router">();
   const axios = new Set<string>();
+  const vite = new Set<string>();
   const servers = new Map<string, "application" | "router">();
+  const numericConstants = new Map<string, ts.NumericLiteral>();
   for (const node of source.statements) {
     if (ts.isImportDeclaration(node)) {
       const target = safeSpecifier(node.moduleSpecifier);
@@ -188,6 +190,8 @@ export function extract(
           express.set(binding.local, "router");
         if (target === "axios" && binding.imported === "default")
           axios.add(binding.local);
+        if (target === "vite" && binding.imported === "defineConfig")
+          vite.add(binding.local);
       }
     }
     if (
@@ -197,6 +201,8 @@ export function extract(
       for (const declaration of node.declarationList.declarations) {
         const name = nameOf(declaration.name);
         const call = declaration.initializer;
+        if (name && unique(name) && call && ts.isNumericLiteral(call))
+          numericConstants.set(name, call);
         if (!name || !unique(name) || !call || !ts.isCallExpression(call))
           continue;
         const direct = nameOf(call.expression);
@@ -224,6 +230,37 @@ export function extract(
             evidence: evidence(declaration, "server"),
           });
         }
+      }
+    }
+  }
+  if (/(?:^|\/)vite\.config\.(?:[cm]?[jt]s)$/iu.test(source.fileName)) {
+    const exports = source.statements.filter(ts.isExportAssignment);
+    const configured =
+      exports.length === 1 ? exports[0]?.expression : undefined;
+    const config =
+      configured &&
+      ts.isCallExpression(configured) &&
+      vite.has(nameOf(configured.expression) ?? "")
+        ? configured.arguments[0]
+        : configured;
+    const proxy = objectProperty(objectProperty(config, "server"), "proxy");
+    if (
+      proxy &&
+      ts.isObjectLiteralExpression(proxy) &&
+      proxy.properties.length <= 32 &&
+      proxy.properties.every(ts.isPropertyAssignment)
+    ) {
+      for (const property of proxy.properties) {
+        const target =
+          textOf(property.initializer) ??
+          textOf(objectProperty(property.initializer, "target"));
+        const parsed = endpoint(target);
+        if (parsed?.origin)
+          result.configuration.push({
+            kind: "vite-proxy",
+            origin: parsed.origin,
+            evidence: evidence(property, "configuration"),
+          });
       }
     }
   }
@@ -379,15 +416,66 @@ export function extract(
             servers.get(receiver) === "application"
           ) {
             const argument = node.arguments[0];
-            const port =
-              argument && ts.isNumericLiteral(argument)
+            const candidate = numericConstants.get(nameOf(argument) ?? "");
+            const constant =
+              candidate && candidate.pos < node.pos ? candidate : undefined;
+            const port = constant
+              ? Number(constant.text)
+              : argument && ts.isNumericLiteral(argument)
                 ? Number(argument.text)
                 : 0;
             if (Number.isInteger(port) && port > 0 && port <= 65535) {
+              const explicit = node.arguments[1];
+              const address = textOf(explicit);
+              const host = ["localhost", "127.0.0.1", "::1"].includes(
+                address ?? "",
+              )
+                ? ("loopback" as const)
+                : ["0.0.0.0", "::"].includes(address ?? "")
+                  ? ("all-interfaces" as const)
+                  : explicit &&
+                      !ts.isArrowFunction(explicit) &&
+                      !ts.isFunctionExpression(explicit)
+                    ? ("unsupported" as const)
+                    : undefined;
               result.configuration.push({
                 kind: "listen-port",
                 binding: receiver,
                 port,
+                ...(host ? { host } : {}),
+                ...(constant
+                  ? { constant: evidence(constant, "configuration") }
+                  : {}),
+                ...(!ts.isExpressionStatement(node.parent) ||
+                node.parent.parent !== source ||
+                node.questionDotToken ||
+                node.expression.questionDotToken
+                  ? { conditional: true as const }
+                  : {}),
+                evidence: evidence(node, "configuration"),
+              });
+            } else {
+              const expression =
+                argument &&
+                ts.isCallExpression(argument) &&
+                nameOf(argument.expression) === "Number" &&
+                unbound("Number") &&
+                argument.arguments.length === 1
+                  ? argument.arguments[0]
+                  : argument;
+              const variable =
+                expression &&
+                ts.isPropertyAccessExpression(expression) &&
+                ts.isPropertyAccessExpression(expression.expression) &&
+                nameOf(expression.expression.expression) === "process" &&
+                expression.expression.name.text === "env" &&
+                /^[A-Za-z_]\w{0,127}$/u.test(expression.name.text)
+                  ? expression.name.text
+                  : undefined;
+              result.configuration.push({
+                kind: "listen-unresolved",
+                binding: receiver,
+                ...(variable && unbound("process") ? { variable } : {}),
                 evidence: evidence(node, "configuration"),
               });
             }

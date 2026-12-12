@@ -287,7 +287,19 @@ test("native monitoring coalesces changes during a scan and reconciles after pau
       headers: headers(),
     });
   expect((await control("start")).statusCode).toBe(200);
-  await vi.waitFor(() => expect(workers).toHaveLength(1), { timeout: 4000 });
+  await vi.waitFor(
+    async () => {
+      const state = await app.inject({ url: route, headers: headers() });
+      const readiness = state.json<{
+        health: string;
+        running: string | null;
+      }>();
+      expect(readiness.health).toBe("healthy");
+      expect(typeof readiness.running).toBe("string");
+    },
+    { timeout: 4000 },
+  );
+  expect(workers).toHaveLength(1);
   writeFileSync(join(root, "first.ts"), "export const first = 1;");
   writeFileSync(join(root, "second.ts"), "export const second = 2;");
   await vi.waitFor(
@@ -328,6 +340,7 @@ test("watcher overflow and errors request bounded reconciliation and close handl
     ((event: "change" | "rename", name: string | null) => void) | undefined;
   let error: (() => void) | undefined;
   const close = vi.fn();
+  vi.useFakeTimers();
   const monitor = new RepositoryMonitoring(
     storage,
     scheduler,
@@ -341,24 +354,38 @@ test("watcher overflow and errors request bounded reconciliation and close handl
         },
       };
     },
+    () =>
+      Promise.resolve({
+        directories: new Map([["", undefined]]),
+        complete: true,
+      }),
   );
   try {
     monitor.start(repo.id);
-    await vi.waitFor(() => expect(workers).toHaveLength(1), { timeout: 3000 });
+    await vi.advanceTimersByTimeAsync(0);
+    const readiness = monitor.status(repo.id);
+    expect(readiness.health).toBe("healthy");
+    expect(typeof readiness.running).toBe("string");
+    expect(workers).toHaveLength(1);
     workers[0]?.complete();
     for (let i = 0; i < 260; i++) signal?.("change", `file-${i}.ts`);
     expect(monitor.status(repo.id)).toMatchObject({
       reconciling: true,
       pending: true,
     });
-    await vi.waitFor(() => expect(workers).toHaveLength(2), { timeout: 3000 });
+    const previousSignal = signal;
+    await vi.advanceTimersByTimeAsync(300);
+    expect(workers).toHaveLength(2);
+    previousSignal?.("change", null);
+    expect(monitor.status(repo.id).pending).toBe(false);
     error?.();
     expect(monitor.status(repo.id)).toMatchObject({
       health: "degraded",
       stale: true,
     });
     workers[1]?.complete();
-    await vi.waitFor(() => expect(workers).toHaveLength(3), { timeout: 3000 });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(workers).toHaveLength(3);
     workers[2]?.complete();
     monitor.stop(repo.id);
     expect(close).toHaveBeenCalled();
@@ -371,8 +398,51 @@ test("watcher overflow and errors request bounded reconciliation and close handl
     monitor.close();
     for (const worker of workers) await worker.terminate();
     await scheduler.stop();
+    vi.useRealTimers();
   }
 }, 15_000);
+
+test("failed watcher registration closes the acquired handle and still submits the authorized initial scan", async () => {
+  const repo = storage.registerRepository(root);
+  await app.close();
+  const close = vi.fn();
+  const scheduler = new ScanScheduler(storage, {
+    spawn: () => {
+      const worker = new TestWorker();
+      workers.push(worker);
+      return worker;
+    },
+  });
+  const monitor = new RepositoryMonitoring(
+    storage,
+    scheduler,
+    () => repo,
+    () => ({
+      close,
+      on() {
+        throw new Error("Fixture registration failure.");
+      },
+    }),
+    () =>
+      Promise.resolve({
+        directories: new Map([["", undefined]]),
+        complete: true,
+      }),
+  );
+  try {
+    monitor.start(repo.id);
+    await Promise.resolve();
+    expect(close).toHaveBeenCalledOnce();
+    const readiness = monitor.status(repo.id);
+    expect(readiness).toMatchObject({ health: "degraded", stale: true });
+    expect(typeof readiness.running).toBe("string");
+    expect(workers).toHaveLength(1);
+  } finally {
+    monitor.close();
+    for (const worker of workers) await worker.terminate();
+    await scheduler.stop();
+  }
+});
 
 test("running investigations can be cancelled and cannot persist a late answer", async () => {
   const repo = storage.registerRepository(root);

@@ -1,0 +1,5 @@
+{
+  "name": "@demo/shared",
+  "private": true,
+  "exports": "./index.ts"
+}

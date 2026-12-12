@@ -27,3 +27,5 @@ The dashboard presents stored graphs and findings, and can request an optional m
 Analyze repository files and configuration as untrusted data. Read and parse inputs without running repository code, scripts, plugins, or configuration that loads as executable code. Any execution of analyzed repository code requires authorization.
 
 See the [product scope](../specifications/product-scope.md) and [ADR process](../adr/README.md).
+
+The [system intelligence layer](system-intelligence.md) adds hierarchy, infrastructure observations, and scoped findings over the detailed graph. New scans carry the system projection. Older snapshots retain the detailed graph and diagnostics.

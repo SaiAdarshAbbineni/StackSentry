@@ -67,11 +67,21 @@ export async function runCli(
       ).conflicts("format"),
     )
     .addOption(formatOption())
+    .addOption(
+      new Option(
+        "--redacted",
+        "emit a shareable JSON summary with counts and fixed codes",
+      ).conflicts(["json", "format"]),
+    )
     .argument("<repository-path>", "path to the repository", pathArgument)
     .action(
       async (
         path: string,
-        options: { json?: boolean; format?: "text" | "json" },
+        options: {
+          json?: boolean;
+          format?: "text" | "json";
+          redacted?: boolean;
+        },
       ) => {
         const started = performance.now();
         const scanOptions = signal ? { signal } : {};
@@ -81,6 +91,26 @@ export async function runCli(
         const result = report
           ? report.profile
           : await profileRepository(path, scanOptions);
+        if (report && options.redacted) {
+          output.writeOut(
+            JSON.stringify({
+              schemaVersion: 1,
+              status: report.status,
+              files: report.profile?.statistics.filesDiscovered ?? 0,
+              graph: report.graphSummary,
+              diagnostics: report.diagnostics?.statistics.severity ?? null,
+              system: report.system
+                ? {
+                    status: report.system.status,
+                    entities: report.system.entities.length,
+                    findings: report.system.findings.length,
+                  }
+                : null,
+            }) + "\n",
+          );
+          if (report.status !== "completed") exitCode = 1;
+          return;
+        }
         if (report && options.format === "json") {
           output.writeOut(escapeDisplay(JSON.stringify(report)) + "\n");
           if (report.status !== "completed") {
@@ -146,8 +176,13 @@ export async function runCli(
     );
 
   for (const name of ["graph", "diagnose"] as const) {
-    program
-      .command(name)
+    const command = program.command(name);
+    if (name === "diagnose")
+      command.option(
+        "--fail-on-policy",
+        "exit 1 for a configured package policy violation or invalid policy",
+      );
+    command
       .description(
         name === "graph"
           ? "Inspect the repository dependency graph."
@@ -156,14 +191,25 @@ export async function runCli(
       .argument("<repository-path>", "path to the repository", pathArgument)
       .addOption(formatOption())
       .action(
-        async (path: string, { format }: { format?: "text" | "json" }) => {
+        async (
+          path: string,
+          {
+            format,
+            failOnPolicy,
+          }: { format?: "text" | "json"; failOnPolicy?: boolean },
+        ) => {
           const report = await scanRepository(path, signal ? { signal } : {});
           if (format === "json") {
             const { schemaVersion, status, stages, warnings } = report;
             const data =
               name === "graph"
                 ? { graph: report.graph }
-                : { diagnostics: report.diagnostics };
+                : {
+                    diagnostics: report.diagnostics,
+                    ...(report.system
+                      ? { systemFindings: report.system.findings }
+                      : {}),
+                  };
             output.writeOut(
               escapeDisplay(
                 JSON.stringify({
@@ -177,7 +223,15 @@ export async function runCli(
             );
           } else if (report.profile) {
             const lines =
-              name === "graph" ? [graphLine(report)] : diagnosticLines(report);
+              name === "graph"
+                ? [graphLine(report)]
+                : [
+                    ...diagnosticLines(report),
+                    ...(report.system?.findings.map(
+                      (finding) =>
+                        `  [${finding.severity}/${finding.certainty}] ${finding.title}`,
+                    ) ?? []),
+                  ];
             output.writeOut(
               [
                 `Repository: ${escapeDisplay(report.profile.root)}`,
@@ -192,6 +246,14 @@ export async function runCli(
             exitCode = 1;
             reportError(report, output);
           }
+          if (
+            failOnPolicy &&
+            (report.system?.findings.some(
+              ({ ruleId }) => ruleId === "policy-forbidden-package-dependency",
+            ) ||
+              report.system?.warnings.includes("POLICY_UNSUPPORTED"))
+          )
+            exitCode = 1;
         },
       );
   }

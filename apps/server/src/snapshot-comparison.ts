@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { systemValue } from "./system-view.js";
 import type { ScanSnapshot } from "@stacksentry/storage";
 
 type Item = Record<string, unknown> & { id: string };
@@ -172,11 +173,45 @@ export function compareSnapshots(
       limit,
     ),
   };
+  const previousSystem = systemValue(left);
+  const currentSystem = systemValue(right);
+  const comparableSystem =
+    previousSystem?.schemaVersion === 1 &&
+    currentSystem?.schemaVersion === 1 &&
+    previousSystem.status === "completed" &&
+    currentSystem.status === "completed";
+  const systemGroups = comparableSystem
+    ? {
+        systemEntities: compareItems(
+          previousSystem.entities.map((item) => ({ ...item })),
+          currentSystem.entities.map((item) => ({ ...item })),
+          offset,
+          limit,
+        ),
+        systemRelationships: compareItems(
+          previousSystem.relationships.map((item) => ({ ...item })),
+          currentSystem.relationships.map((item) => ({ ...item })),
+          offset,
+          limit,
+        ),
+        systemFindings: compareItems(
+          previousSystem.findings.map((item) => ({ ...item })),
+          currentSystem.findings.map((item) => ({ ...item })),
+          offset,
+          limit,
+          findings,
+        ),
+      }
+    : {};
+  const comparison = { ...groups, ...systemGroups };
   return {
     status: "complete",
-    groups,
+    groups: comparison,
+    systemStatus: comparableSystem ? "complete" : "unavailable-or-incomplete",
     offset,
-    next: Object.values(groups).some((group) => offset + limit < group.total)
+    next: Object.values(comparison).some(
+      (group) => offset + limit < group.total,
+    )
       ? offset + limit
       : null,
   } as const;

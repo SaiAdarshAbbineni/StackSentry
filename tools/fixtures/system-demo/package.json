@@ -1,0 +1,8 @@
+{
+  "name": "stacksentry-system-demo",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
+}

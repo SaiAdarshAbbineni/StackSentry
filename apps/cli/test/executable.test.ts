@@ -61,11 +61,12 @@ test("a fresh compiled bin entry reports help, version, and process failures", (
         "junction",
       );
     }
-    symlinkSync(
-      join(repository, "packages", "core", "node_modules", "ignore"),
-      join(buildDirectory, "node_modules", "ignore"),
-      "junction",
-    );
+    for (const dependency of ["ignore", "yaml"])
+      symlinkSync(
+        join(repository, "packages", "core", "node_modules", dependency),
+        join(buildDirectory, "node_modules", dependency),
+        "junction",
+      );
     const build = spawnSync(process.execPath, [compiler, "-b", ...packages], {
       cwd: buildDirectory,
       encoding: "utf8",

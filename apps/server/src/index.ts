@@ -16,6 +16,7 @@ import { restoreGraph } from "./graph-view.js";
 import { registerInvestigations } from "./investigations.js";
 import { registerMonitoring, RepositoryMonitoring } from "./monitoring.js";
 import { compareSnapshots } from "./snapshot-comparison.js";
+import { registerSystemView } from "./system-view.js";
 import { ApiError, checkToken, localDirectory, within } from "./security.js";
 import * as schema from "./schemas.js";
 
@@ -210,6 +211,14 @@ export function createLocalApi({
         "This scan is outside the currently authorized repository roots.",
       );
   }
+  registerSystemView(
+    app,
+    (id) => {
+      authorizeInvestigation(id);
+      return snapshot(id);
+    },
+    graph,
+  );
   const monitoring = new RepositoryMonitoring(storage, jobs, (id) => {
     const repository = storage.getRepository(id);
     if (!repository)

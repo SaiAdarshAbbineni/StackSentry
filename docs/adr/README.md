@@ -15,6 +15,8 @@ Use this directory to record architectural decisions and the reasoning behind th
 - [ADR 0011. Incremental source observations](0011-incremental-source-observations.md) is proposed.
 - [ADR 0012. Retained workers and reconciled monitoring](0012-retained-workers-and-monitoring.md) is proposed.
 - [ADR 0013. Local investigation tools and continuity](0013-local-investigation-tools-and-continuity.md) is proposed.
+- [ADR 0014. Additive system architecture layer](0014-system-architecture-layer.md) is proposed.
+- [ADR 0015. Explicit deployment contracts](0015-explicit-deployment-contracts.md) is proposed.
 
 ## Proposed convention
 

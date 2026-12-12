@@ -15,6 +15,12 @@ export type {
 } from "@stacksentry/static-analysis";
 export { profileRepository } from "./repository-profile.js";
 export { watchableDirectories } from "./watchable-directories.js";
+export type {
+  SystemEntity,
+  SystemModel,
+  SystemRelationship,
+  SystemFinding,
+} from "./system-types.js";
 export type { RepositoryProfile } from "./repository-profile.js";
 export { readRepositoryText } from "./safe-reader.js";
 export type { TextReadResult } from "./safe-reader.js";

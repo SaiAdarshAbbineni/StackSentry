@@ -89,6 +89,23 @@ try {
     await mkdir(dirname(destination), { recursive: true });
     await writeFile(destination, contents);
   }
+  await writeFile(
+    join(root, "compose.yaml"),
+    'services:\n  web:\n    image: nginx\n    depends_on: [missing]\n  api:\n    image: node\n    ports: ["8080:3000"]\n',
+  );
+  await writeFile(
+    join(root, "stacksentry.config.json"),
+    JSON.stringify({
+      enabled: true,
+      deployment: {
+        file: "compose.yaml",
+        bindings: [
+          { service: "web", module: "apps/frontend/main.tsx" },
+          { service: "api", module: "apps/backend/server.ts" },
+        ],
+      },
+    }),
+  );
   browser = await chromium.launch(
     process.env.STACKSENTRY_BROWSER_CHANNEL
       ? { channel: process.env.STACKSENTRY_BROWSER_CHANNEL }
@@ -140,8 +157,48 @@ try {
   const warmSnapshot = storage.getSnapshot(warm.id);
   assert.deepEqual(warmSnapshot.graph, fullSnapshot.graph);
   assert.deepEqual(warmSnapshot.findings, fullSnapshot.findings);
-  const graphStart = performance.now();
+  const systemStart = performance.now();
   await page.getByRole("link", { name: "Architecture", exact: true }).click();
+  await page
+    .getByRole("heading", { name: "System architecture", exact: true })
+    .waitFor();
+  const systemMs = performance.now() - systemStart;
+  const infrastructureStart = performance.now();
+  await page.getByRole("button", { name: "compose.yaml", exact: true }).click();
+  await page.getByRole("button", { name: "api", exact: true }).waitFor();
+  await page.getByLabel("Infrastructure file").selectOption("compose.yaml");
+  await page
+    .getByText("Container 3000/tcp · Host 8080", { exact: true })
+    .waitFor();
+  await page
+    .getByText("Selected deployment · standalone", { exact: true })
+    .waitFor();
+  await page
+    .getByText(
+      /Application association · explicit · apps\/backend\/server\.ts/u,
+    )
+    .waitFor();
+  const infrastructureMs = performance.now() - infrastructureStart;
+  const findingStart = performance.now();
+  await page
+    .getByRole("button", { name: "Declared service dependency is undefined" })
+    .click();
+  await page.getByRole("heading", { name: "Investigation context" }).waitFor();
+  await page.getByText(/^compose\.yaml:4:\d+$/u).waitFor();
+  const findingMs = performance.now() - findingStart;
+  if (process.env.STACKSENTRY_SYSTEM_SCREENSHOT) {
+    await mkdir(dirname(process.env.STACKSENTRY_SYSTEM_SCREENSHOT), {
+      recursive: true,
+    });
+    await page.screenshot({
+      path: process.env.STACKSENTRY_SYSTEM_SCREENSHOT,
+      fullPage: true,
+    });
+  }
+  const graphStart = performance.now();
+  await page
+    .getByRole("button", { name: "Detailed graph", exact: true })
+    .click();
   await page.getByRole("heading", { name: "Graph canvas" }).waitFor();
   await page.locator(".canvas canvas").first().waitFor({ state: "attached" });
   const graphMs = performance.now() - graphStart;
@@ -250,7 +307,11 @@ try {
     .click();
   await page.getByRole("button", { name: "Enable monitoring" }).waitFor();
   await page.getByRole("link", { name: "Scan history", exact: true }).click();
-  await page.getByRole("button", { name: "Open scan" }).first().click();
+  await page
+    .locator(".history-row")
+    .filter({ has: page.getByText(changed.id, { exact: true }) })
+    .getByRole("button", { name: "Open scan" })
+    .click();
   await page.getByText("Parsed source", { exact: true }).waitFor();
   const data = storage.listRepositories()[0];
   assert(data);
@@ -291,6 +352,9 @@ try {
   const largeStart = performance.now();
   await page.getByRole("link", { name: "Architecture", exact: true }).click();
   await page
+    .getByRole("button", { name: "Detailed graph", exact: true })
+    .click();
+  await page
     .getByText("Showing a bounded graph page.", { exact: false })
     .waitFor();
   await page.locator(".canvas canvas").first().waitFor({ state: "attached" });
@@ -310,6 +374,9 @@ try {
     JSON.stringify({
       browser: browser.version(),
       initialMs: +initialMs.toFixed(1),
+      systemMs: +systemMs.toFixed(1),
+      infrastructureMs: +infrastructureMs.toFixed(1),
+      findingMs: +findingMs.toFixed(1),
       graphMs: +graphMs.toFixed(1),
       filterMs: +filterMs.toFixed(1),
       selectionMs: +selectionMs.toFixed(1),
