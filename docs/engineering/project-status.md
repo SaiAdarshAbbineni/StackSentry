@@ -33,7 +33,7 @@ StackSentry is under development. Metadata-only discovery, repository profiles, 
 
 SS-001 through SS-004 retain the project owner's supplied statuses. SS-005 establishes development tooling. Its [architecture proposal](../adr/0001-typescript-workspace.md) awaits owner approval. See the [product scope](../specifications/product-scope.md) for planned behavior.
 
-The [CI workflow](../../.github/workflows/ci.yml) is configured and locally validated. GitHub-hosted execution is pending.
+The [CI workflow](../../.github/workflows/ci.yml) ran on the intended M9 commit `bd9d3bf`. Hosted Ubuntu passed. Hosted Windows failed one native monitoring test during readiness. [Run 48979906364](https://github.com/SaiAdarshAbbineni/StackSentry/actions/runs/48979906364)
 
 ## Repository discovery
 
@@ -43,13 +43,14 @@ The following discovery work remains open.
 
 - Investigate stronger filesystem containment and add tests for concurrent entry replacement.
 - Extend repository-local Git ignore support if Git index or external exclude sources are needed.
-- Verify discovery on the hosted Ubuntu runner. The directory-symlink exclusion test passed on Ubuntu WSL and the equivalent Windows junction test passed locally.
+
+The discovery suite passed on hosted Ubuntu and Windows in run 48979906364. This includes directory symlink and junction exclusion.
 
 SS-013 through SS-016 add repository-local ignore rules, bounded text reads, filename-based classification, package inventory, declaration evidence, and human and JSON CLI output. [ADR 0004](../adr/0004-repository-intelligence.md) awaits owner approval.
 
 ## Local platform
 
-M5 and M6 have a runnable implementation. The standard test suite and backend verifiers passed on Windows and Ubuntu WSL. The dashboard browser workflow passed in Chrome on Windows. Linux browser verification and hosted CI remain pending. The [platform ADRs](../adr/README.md) for SQLite, scan workers, and loopback delivery await owner approval. The [threat model](../security/local-platform-threat-model.md) records residual risks.
+M5 and M6 have a runnable implementation. The standard test suite and backend verifiers passed on Windows and Ubuntu WSL. The dashboard browser workflow passed in Chrome on Windows. Hosted Ubuntu passed the backend verifiers. The Windows job stopped at the test step, so it has no hosted result for the compiled verifiers. The [platform ADRs](../adr/README.md) for SQLite, scan workers, and loopback delivery await owner approval. The [threat model](../security/local-platform-threat-model.md) records residual risks.
 
 ## Architecture investigations and incremental analysis
 
@@ -57,4 +58,4 @@ The optional investigation path supports bounded local model tools, follow-up qu
 
 ## Advanced architecture intelligence
 
-M9 adds a navigable system view, static Dockerfile and Compose observations, exact package policy checks, module environment-variable contracts, and an opt-in standalone deployment model with scoped port, origin, hostname and direct-route advisories. Effective Compose overlays, runtime networking, automatic strong entry-point binding, broader policy types, and hosted verification remain open. [M9 execution checklist](architecture-intelligence-execution.md) · [Hardening checkpoint](architecture-hardening-execution.md)
+M9 adds a navigable system view, static Dockerfile and Compose observations, exact package policy checks, module environment-variable contracts, and an opt-in standalone deployment model with scoped port, origin, hostname and direct-route advisories. **Closure remains blocked on hosted Windows.** The local follow-up retains working watches when child registration fails and adds sanitized failure diagnostics. Effective Compose overlays, runtime networking, automatic strong entry-point binding and broader policy types remain open. [Final gate record](architecture-hardening-execution.md#ss-m9-final-gate)

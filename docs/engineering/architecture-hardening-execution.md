@@ -86,3 +86,40 @@ The system projection timer includes association, communication and rule executi
 The worker reused 100 observations when unchanged and 99 after a single edit. Full wall time rose, and the largest differences appeared in source reads and combined worker startup and storage rather than in snapshot serialization. The follow-up also showed similar variation in the warm workload, where extraction performs no AST parse. These runs did not isolate a cause. The worker performance check should be repeated on the same quiet runner before attributing the increase to the deployment changes.
 
 Reproduce with `node tools/benchmark-deployment.mjs`, `node tools/benchmark-deployment.mjs --selected`, and `node tools/benchmark-incremental.mjs 100 3 --worker` after building.
+
+## SS-M9-FINAL-GATE
+
+[Run 48979906364](https://github.com/SaiAdarshAbbineni/StackSentry/actions/runs/48979906364) ran against `bd9d3bfb8b426c6f24fb7974baf1c4930a43cb95` on main, matching the clean local checkout and the workflow at that commit. Both job logs identify the revision. Hosted Ubuntu passed 115 tests in 21 files, the build and all five compiled verifiers. Hosted Windows ran 115 tests and failed one. The test named “native monitoring coalesces changes during a scan and reconciles after pause” observed degraded watch health at the initial readiness check. The injected overflow and registration failure tests passed. The Windows job never ran the build or verifiers. [Windows log](https://github.com/SaiAdarshAbbineni/StackSentry/actions/runs/48979906364/job/150650080791) · [Ubuntu log](https://github.com/SaiAdarshAbbineni/StackSentry/actions/runs/48979906364/job/150650081114)
+
+The hosted failure happened before fixture writes and the coalescing assertion. The log did not identify whether inventory, canonical path verification, watch registration, or asynchronous native events degraded health. The job used the Windows Server 2025 image and checked out on D:. The image's transition to ReFS makes the filesystem a lead, but the test's actual temporary volume and failing operation were absent from the log. [Runner image notes](https://github.com/actions/runner-images/blob/main/images/windows/Windows2025-VS2026-Readme.md)
+
+The working-tree correction keeps the verified root and successful watches when a child watch fails. It retains degraded health, keeps the initial scan and reports a path-free phase and error code. A regression test checks actual notification delivery through the retained root callback. The native test still requires healthy monitoring and real file events. A Windows diagnostic now reports the test temp drive's filesystem after a failed test step. The follow-up needs a hosted run. The exact cause of the native failure remains open.
+
+### Coverage review
+
+The clean revision passed all 115 tests and five compiled verifiers locally. The Windows V8 report showed 67.28% lines overall, 0% for the deployment model and System dashboard and 15.38% for the System API. The compiled deployment verifier covers 66 labeled cases and the persisted workflow, and Chrome covers dashboard interaction. Those runs are outside V8's report. Prioritize malformed deployment contracts, storage reference rejection, snapshot-scoped authorization and paging, browser error states, and deployment evidence in external model disclosure tests.
+
+The local correction passed frozen install, build, typecheck, lint, formatting, **116 tests in 21 files**, and all five compiled verifiers on Windows and Ubuntu WSL, using Node 22.23.5 and pnpm 12.26.0. Chrome verification also passed on Windows. The corrected suite includes all 115 original tests and one new watch regression. Both coverage runs reported **65.34% statements**, **60.14% branches**, **50.54% functions**, and **67.39% lines**. The local Windows disk is NTFS, so the local result cannot establish the cause on the hosted filesystem. The follow-up remains uncommitted.
+
+### Worker latency follow-up
+
+Two batches of eight equivalent 100-source worker workloads ran on Windows with Node 22.23.5. Each batch used the same fixture generator and received a fresh scheduler and database per repetition. Values are median milliseconds [minimum–maximum]. First progress includes queueing, worker startup or reuse and delivery of the first real scan event. Analysis is the static stage less source reads. SQLite finish includes snapshot validation, encoding and the transaction. Snapshot read measures local retrieval separately. Phase ranges and medians are independent and can overlap.
+
+| Measurement                                 |             Batch 1 |             Batch 2 |
+| ------------------------------------------- | ------------------: | ------------------: |
+| Full wall time                              | 1,106 [1,009–1,964] |     869 [794–1,020] |
+| Full submit to first scan progress          |       649 [603–706] |       487 [462–620] |
+| Full source reads                           |     307 [280–1,125] |       257 [217–300] |
+| Full static analysis excluding source reads |          71 [63–90] |          58 [52–66] |
+| Full SQLite finish                          | 13.25 [10.10–23.73] |  11.35 [8.86–19.43] |
+| Full SQLite snapshot read                   |    2.84 [1.90–3.89] |    2.05 [1.68–3.19] |
+| Warm unchanged wall time                    |       241 [212–308] |       193 [159–231] |
+| Warm unchanged submit to first progress     | 13.80 [11.81–20.73] | 12.00 [10.58–12.86] |
+| Warm unchanged source reads                 |       162 [142–215] |       129 [102–153] |
+| Single-edit wall time                       |       231 [201–280] |       170 [163–198] |
+
+Cold worker startup and source reads accounted for most of the observed variability, while SQLite finish and snapshot retrieval were much smaller. Warm runs reused 100 observations, and single-edit runs reused 99. The benchmark does not isolate operating-system scheduling, filesystem caching or security software as the source of the variance. To repeat, run `node tools/benchmark-incremental.mjs 100 8 --worker` after building.
+
+### Owner decisions
+
+[ADR 0014](../adr/0014-system-architecture-layer.md) needs approval for additive system schema and snapshot compatibility, bounded YAML parsing with the pinned dependency, and opt-in local policy contracts. [ADR 0015](../adr/0015-explicit-deployment-contracts.md) needs approval for standalone Compose selection, explicit service and communication bindings, closed-route assertions and advisory-only semantics. [ADR 0012](../adr/0012-retained-workers-and-monitoring.md) remains proposed for retained workers and bounded watcher reconciliation. The [ADR index](../adr/README.md) lists earlier proposals. A successful hosted run records verification and does not change any ADR's approval status.

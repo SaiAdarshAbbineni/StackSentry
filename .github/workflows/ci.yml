@@ -55,7 +55,14 @@ jobs:
         run: pnpm typecheck
 
       - name: Test
+        id: tests
         run: pnpm test
+
+      - name: Report Windows filesystem after test failure
+        if: failure() && runner.os == 'Windows' && steps.tests.conclusion == 'failure'
+        run: |
+          $drive = node -p "require('node:path').parse(require('node:os').tmpdir()).root[0]"
+          Get-Volume -DriveLetter $drive | Select-Object DriveLetter, FileSystem | Format-Table
 
       - name: Build
         run: pnpm build

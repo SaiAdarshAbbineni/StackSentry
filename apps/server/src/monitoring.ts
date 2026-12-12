@@ -14,12 +14,44 @@ import { idParams } from "./schemas.js";
 
 type WatchHandle = {
   close(): void;
-  on(event: "error", listener: () => void): void;
+  on(event: "error", listener: (error?: Error) => void): void;
 };
 type WatchDirectory = (
   directory: string,
   listener: (event: "change" | "rename", name: string | null) => void,
 ) => WatchHandle;
+
+type WatchIssue = {
+  phase: "inventory" | "verify-directory" | "register-watch" | "watch-event";
+  code: string;
+};
+
+function watchIssue(phase: WatchIssue["phase"], error: unknown): WatchIssue {
+  const code = error instanceof Error && "code" in error ? error.code : null;
+  return {
+    phase,
+    code:
+      typeof code === "string" &&
+      [
+        "ROOT_UNREADABLE",
+        "ROOT_NOT_FOUND",
+        "ROOT_NOT_DIRECTORY",
+        "ROOT_LINK",
+        "PATH_DENIED",
+        "EACCES",
+        "EPERM",
+        "ENOENT",
+        "EINVAL",
+        "ENOSPC",
+        "ENOTDIR",
+        "EBUSY",
+        "ENOSYS",
+        "UNKNOWN",
+      ].includes(code)
+        ? code
+        : "UNAVAILABLE",
+  };
+}
 
 interface Monitor {
   repository: RepositoryRecord;
@@ -27,6 +59,7 @@ interface Monitor {
   health: "starting" | "healthy" | "degraded";
   watchers: WatchHandle[];
   watcherGeneration?: object;
+  watchIssue?: WatchIssue;
   abort: AbortController;
   changes: Set<string>;
   overflow: boolean;
@@ -64,6 +97,7 @@ export class RepositoryMonitoring {
     return {
       mode: monitor?.mode ?? "stopped",
       health: monitor?.health ?? "inactive",
+      ...(monitor?.watchIssue ? { watchIssue: monitor.watchIssue } : {}),
       pending: !!monitor && (monitor.overflow || monitor.changes.size > 0),
       reconciling: monitor?.overflow ?? false,
       running: running?.id ?? null,
@@ -120,6 +154,7 @@ export class RepositoryMonitoring {
     monitor.abort = new AbortController();
     monitor.mode = "active";
     monitor.health = "starting";
+    delete monitor.watchIssue;
     monitor.overflow = true;
     monitor.reload = true;
     this.#activate(monitor);
@@ -201,55 +236,79 @@ export class RepositoryMonitoring {
         const generation = {};
         const isCurrent = () =>
           !signal.aborted && monitor.watcherGeneration === generation;
+        let phase: WatchIssue["phase"] = "inventory";
+        let issue: WatchIssue | undefined;
         try {
           const { directories, complete } = await this.directoryInventory(
             root,
             signal,
           );
           if (signal.aborted) return;
+          if (!directories.has(""))
+            throw new Error("Watch inventory has no verified root.");
           for (const [path, ignore] of directories) {
-            const directory = localDirectory(join(root, path));
-            const watcher = this.watchDirectory(directory, (event, name) => {
-              if (!isCurrent()) return;
-              if (
-                !name ||
-                name.length > 4096 ||
-                name === "." ||
-                name === ".." ||
-                /[\\/:\p{Cc}]/u.test(name)
-              ) {
+            let watcher: WatchHandle | undefined;
+            try {
+              phase = "verify-directory";
+              const directory = localDirectory(join(root, path));
+              phase = "register-watch";
+              watcher = this.watchDirectory(directory, (event, name) => {
+                if (!isCurrent()) return;
+                if (
+                  !name ||
+                  name.length > 4096 ||
+                  name === "." ||
+                  name === ".." ||
+                  /[\\/:\p{Cc}]/u.test(name)
+                ) {
+                  this.#dirty(monitor);
+                  return;
+                }
+                if (isIgnoredDirectory(name) || isSensitiveName(name)) return;
+                const location = path ? path + "/" + name : name;
+                if (
+                  name !== ".gitignore" &&
+                  ignore?.(location, false) &&
+                  ignore(location, true)
+                )
+                  return;
+                this.#dirty(
+                  monitor,
+                  location,
+                  event === "rename" || name === ".gitignore",
+                );
+              });
+              watcher.on("error", (error) => {
+                if (!isCurrent()) return;
+                monitor.health = "degraded";
+                monitor.watchIssue = watchIssue("watch-event", error);
                 this.#dirty(monitor);
-                return;
-              }
-              if (isIgnoredDirectory(name) || isSensitiveName(name)) return;
-              const location = path ? path + "/" + name : name;
-              if (
-                name !== ".gitignore" &&
-                ignore?.(location, false) &&
-                ignore(location, true)
-              )
-                return;
-              this.#dirty(
-                monitor,
-                location,
-                event === "rename" || name === ".gitignore",
-              );
-            });
-            next.push(watcher);
-            watcher.on("error", () => {
-              if (!isCurrent()) return;
-              monitor.health = "degraded";
-              this.#dirty(monitor);
-            });
+              });
+              next.push(watcher);
+            } catch (error) {
+              watcher?.close();
+              if (path === "") throw error;
+              issue ??= watchIssue(phase, error);
+            }
           }
           monitor.watcherGeneration = generation;
           for (const watcher of monitor.watchers) watcher.close();
           monitor.watchers = next;
-          monitor.health = complete && next.length > 0 ? "healthy" : "degraded";
-        } catch {
+          if (issue || !complete) {
+            monitor.health = "degraded";
+            monitor.watchIssue = issue ?? {
+              phase: "inventory",
+              code: "INCOMPLETE",
+            };
+          } else {
+            monitor.health = "healthy";
+            delete monitor.watchIssue;
+          }
+        } catch (error) {
           for (const watcher of next) watcher.close();
           if (signal.aborted) return;
           monitor.health = "degraded";
+          monitor.watchIssue = watchIssue(phase, error);
           monitor.reload = true;
           monitor.overflow = true;
         }

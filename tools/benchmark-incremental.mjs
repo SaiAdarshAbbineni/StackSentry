@@ -44,31 +44,62 @@ function timeStages(report) {
   );
 }
 
+class MeasuredStorage extends ScanStorage {
+  finishMs = 0;
+
+  finishScan(...args) {
+    const start = performance.now();
+    try {
+      return super.finishScan(...args);
+    } finally {
+      this.finishMs = performance.now() - start;
+    }
+  }
+}
+
 async function sample(root, scenario, cache, worker) {
   const started = performance.now();
   let report;
+  let firstProgressMs;
+  let storageReadMs;
+  let storageFinishMs;
   if (worker) {
-    const id = worker.jobs.submit(worker.id, {
-      mode: scenario === "full" ? "full" : "incremental",
-    }).id;
-    await new Promise((resolve, reject) => {
+    const id = await new Promise((resolve, reject) => {
+      let scanId;
       const timeout = setTimeout(() => {
         unsubscribe();
         reject(new Error("Production scan timed out."));
       }, 120_000);
       const unsubscribe = worker.jobs.subscribe((event) => {
-        if (
-          event.scanId !== id ||
-          event.status === "RUNNING" ||
-          event.status === "QUEUED"
-        )
+        // The benchmark submits one job at a time. Capture its ID from the
+        // synchronous queue notification before a worker can report progress.
+        if (event.status === "QUEUED") scanId ??= event.scanId;
+        if (event.scanId !== scanId || event.status === "QUEUED") return;
+        if (event.status === "RUNNING") {
+          if (event.progress) firstProgressMs ??= performance.now() - started;
           return;
+        }
         clearTimeout(timeout);
         unsubscribe();
-        resolve();
+        if (event.status === "COMPLETED") resolve(scanId);
+        else reject(new Error("Production scan ended with " + event.status));
       });
+      try {
+        worker.jobs.submit(worker.id, {
+          mode: scenario === "full" ? "full" : "incremental",
+        });
+      } catch (error) {
+        clearTimeout(timeout);
+        unsubscribe();
+        reject(error);
+      }
     });
+    storageFinishMs = worker.storage.finishMs;
+    const readStarted = performance.now();
     report = worker.storage.getSnapshot(id)?.report;
+    storageReadMs = performance.now() - readStarted;
+    if (firstProgressMs === undefined)
+      throw new Error("Completed worker did not report scan progress.");
   } else {
     report = await scanRepository(
       root,
@@ -91,10 +122,17 @@ async function sample(root, scenario, cache, worker) {
       ? Math.max(0, wall - report.durationMs)
       : undefined,
     serializationMs: report.serializationMs,
+    firstProgressMs,
+    storageFinishMs,
+    storageReadMs,
     discoveryMs: stage.discovery,
     graphMs: stage.graph,
     diagnosticsMs: stage.diagnostics,
     staticAnalysisMs: stage["static-analysis"],
+    staticAnalysisExcludingSourceReadMs:
+      stats?.readMs === undefined
+        ? undefined
+        : Math.max(0, stage["static-analysis"] - stats.readMs),
     fingerprintMs: stats?.fingerprintMs,
     lookupMs: stats?.lookupMs,
     validationMs: stats?.validationMs,
@@ -146,7 +184,7 @@ try {
       await write(`item-${index}.ts`, source(index));
     const cache = new ExtractionCache();
     const storage = production
-      ? new ScanStorage({
+      ? new MeasuredStorage({
           filename: join(temporary, `worker-${repeat}.sqlite`),
         })
       : undefined;

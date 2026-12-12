@@ -293,8 +293,11 @@ test("native monitoring coalesces changes during a scan and reconciles after pau
       const readiness = state.json<{
         health: string;
         running: string | null;
+        watchIssue?: { phase: string; code: string };
       }>();
-      expect(readiness.health).toBe("healthy");
+      expect(readiness.health, JSON.stringify(readiness.watchIssue)).toBe(
+        "healthy",
+      );
       expect(typeof readiness.running).toBe("string");
     },
     { timeout: 4000 },
@@ -434,7 +437,11 @@ test("failed watcher registration closes the acquired handle and still submits t
     await Promise.resolve();
     expect(close).toHaveBeenCalledOnce();
     const readiness = monitor.status(repo.id);
-    expect(readiness).toMatchObject({ health: "degraded", stale: true });
+    expect(readiness).toMatchObject({
+      health: "degraded",
+      stale: true,
+      watchIssue: { phase: "register-watch", code: "UNAVAILABLE" },
+    });
     expect(typeof readiness.running).toBe("string");
     expect(workers).toHaveLength(1);
   } finally {
@@ -442,6 +449,64 @@ test("failed watcher registration closes the acquired handle and still submits t
     for (const worker of workers) await worker.terminate();
     await scheduler.stop();
   }
+});
+
+test("a failed child watch keeps the verified root watcher active and identifies the failure without exposing paths", async () => {
+  const repo = storage.registerRepository(root);
+  const child = join(root, "child");
+  mkdirSync(child);
+  await app.close();
+  const scheduler = new ScanScheduler(storage, {
+    spawn: () => {
+      const worker = new TestWorker();
+      workers.push(worker);
+      return worker;
+    },
+  });
+  const rootClose = vi.fn();
+  let notifyRoot: ((event: "change", name: string) => void) | undefined;
+  const monitor = new RepositoryMonitoring(
+    storage,
+    scheduler,
+    () => repo,
+    (path, notify) => {
+      if (path === child)
+        throw Object.assign(new Error("Private path " + child), {
+          code: "EPERM",
+        });
+      notifyRoot = notify;
+      return { close: rootClose, on() {} };
+    },
+    () =>
+      Promise.resolve({
+        directories: new Map([
+          ["", undefined],
+          ["child", undefined],
+        ]),
+        complete: true,
+      }),
+  );
+  try {
+    monitor.start(repo.id);
+    await Promise.resolve();
+    expect(monitor.status(repo.id)).toMatchObject({
+      health: "degraded",
+      pending: false,
+      watchIssue: { phase: "register-watch", code: "EPERM" },
+    });
+    expect(JSON.stringify(monitor.status(repo.id))).not.toContain(
+      "Private path",
+    );
+    expect(rootClose).not.toHaveBeenCalled();
+    expect(workers).toHaveLength(1);
+    notifyRoot?.("change", "entry.ts");
+    expect(monitor.status(repo.id).pending).toBe(true);
+  } finally {
+    monitor.close();
+    for (const worker of workers) await worker.terminate();
+    await scheduler.stop();
+  }
+  expect(rootClose).toHaveBeenCalledOnce();
 });
 
 test("running investigations can be cancelled and cannot persist a late answer", async () => {
