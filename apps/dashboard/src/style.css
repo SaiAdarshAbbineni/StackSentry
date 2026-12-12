@@ -1,13 +1,13 @@
 :root {
   color-scheme: dark;
   font-family: "Segoe UI", system-ui, sans-serif;
-  background: #0b111d;
-  color: #e0e9f5;
+  background: #0b1019;
+  color: #e6edf7;
   font-synthesis: none;
-  --line: #28354a;
+  --line: #273548;
   --muted: #a4b5cb;
   --accent: #68e0c0;
-  --surface: #111b2b;
+  --surface: #111a29;
 }
 
 * {
@@ -132,11 +132,47 @@ code {
 }
 .sidebar {
   background: #0e1828;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  overflow: auto;
   border-right: 1px solid var(--line);
   padding: 1.15rem 0.8rem;
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
+}
+.sidebar-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+.sidebar-toggle {
+  font-size: 1.2rem;
+  line-height: 1;
+  padding: 0.36rem 0.55rem;
+}
+.nav-short {
+  display: none;
+}
+.shell.nav-collapsed {
+  grid-template-columns: 76px minmax(0, 1fr);
+}
+.nav-collapsed .sidebar-heading {
+  flex-direction: column;
+}
+.nav-collapsed :is(.brand strong, .nav-label, .session-label) {
+  display: none;
+}
+.nav-collapsed .nav-short {
+  display: block;
+  text-align: center;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+}
+.nav-collapsed .session {
+  justify-content: center;
 }
 .brand {
   display: flex;
@@ -227,6 +263,134 @@ code {
 }
 .repository-strip span:first-child {
   color: var(--muted);
+}
+.repository-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.repository-picker select {
+  min-width: min(13rem, 48vw);
+  color: #e6edf7;
+}
+.repo-path {
+  font-size: 0.8rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.system-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+.system-heading h2 {
+  margin: 0;
+}
+.system-totals {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 0.81rem;
+}
+.system-totals strong {
+  color: #e7f5fc;
+  font-variant-numeric: tabular-nums;
+}
+.entity-grid,
+.system-relationships {
+  list-style: none;
+  padding: 0;
+  margin: 0.75rem 0;
+}
+.entity-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: 0.65rem;
+}
+.system-entity {
+  --kind: #88a5c6;
+  width: 100%;
+  height: 100%;
+  min-height: 72px;
+  position: relative;
+  display: grid;
+  align-content: center;
+  gap: 0.38rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: #142032;
+  padding: 0.7rem 1.8rem 0.7rem 0.8rem;
+}
+.system-entity[data-kind="APPLICATION"],
+.system-entity[data-kind="PACKAGE"] {
+  --kind: #75d9b7;
+}
+.system-entity[data-kind="SERVICE"],
+.system-entity[data-kind="DEPLOYMENT"],
+.system-entity[data-kind="CONTAINER_STAGE"] {
+  --kind: #e8b77c;
+}
+.system-entity[data-kind="API_ENDPOINT"],
+.system-entity[data-kind="CONFIGURATION_REFERENCE"] {
+  --kind: #c4acf4;
+}
+.system-entity small {
+  color: var(--kind);
+  font-size: 0.72rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  text-transform: capitalize;
+}
+.system-entity i {
+  border-radius: 50%;
+  width: 0.42rem;
+  height: 0.42rem;
+  background: var(--kind);
+  display: inline-block;
+}
+.system-entity span {
+  position: absolute;
+  right: 0.7rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--kind);
+}
+.system-relationships li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  border-top: 1px solid var(--line);
+  padding: 0.65rem 0;
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+.system-relationships li small {
+  margin-left: auto;
+}
+.system-advisory {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+.unchanged-groups {
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  padding: 0.7rem 0;
+}
+.investigation-form fieldset {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.9rem;
+}
+.investigation-form input {
+  width: min(34rem, 65vw);
 }
 .notice {
   color: #ffd999;
@@ -408,10 +572,13 @@ button[aria-pressed="true"] {
   }
 }
 @media (max-width: 620px) {
-  .shell {
+  .shell,
+  .shell.nav-collapsed {
     display: block;
   }
   .sidebar {
+    position: static;
+    height: auto;
     gap: 0.65rem;
     border-right: 0;
     border-bottom: 1px solid var(--line);

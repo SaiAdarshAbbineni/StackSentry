@@ -425,7 +425,7 @@ function Inspector({
                     Zoom out
                   </button>
                   <button onClick={() => canvas.current?.fit(undefined, 40)}>
-                    Reset view
+                    Fit graph
                   </button>
                   <button
                     onClick={() =>

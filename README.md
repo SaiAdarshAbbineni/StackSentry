@@ -1,27 +1,109 @@
 # StackSentry
 
-StackSentry is an open-source architecture intelligence and diagnostic platform under development. It aims to help engineers understand how the parts of an application fit together and trace architectural findings back to repository evidence.
+**Local-first architecture intelligence with evidence you can inspect.**
 
-## Problem
+A dependency graph can tell you what imports what. It takes more context to explain why a Compose service forwards traffic to the wrong port, which app a client intends to reach, or what changed after a fix. StackSentry reads JavaScript, TypeScript, package manifests, and supported Docker configuration to help engineers answer those questions from one local workspace.
 
-A source file can show what one component does. Cross-component problems often require following relationships across files, packages, and configuration. Engineers need a way to see those relationships and verify the evidence behind a finding.
+[Run the five-minute demo](docs/demo-guide.md) · [Read the architecture](docs/architecture/system-intelligence.md) · [Interview guide](docs/interview-guide.md)
 
-## Intended capabilities
+![StackSentry system view showing a demo Express application, packages, Dockerfile and Compose deployment](docs/assets/screenshots/architecture.png)
 
-StackSentry aims to discover repository structure, parse JavaScript and TypeScript, extract relationships into an architecture graph, and report cross-component inconsistencies with supporting evidence. The CLI is proposed as the first interface. Visualization, AI reasoning, runtime intelligence, and controlled remediation are longer-term plans.
+## What you can do
 
-## Preliminary architecture
+- Explore application and package boundaries, source modules, dependencies, routes, and declared infrastructure.
+- Trace deterministic findings to source or configuration coordinates. Follow bounded dependency paths and inspect potential impact.
+- Register repositories, run full or incremental scans, monitor local changes, and compare SQLite snapshots.
+- Use the CLI for human-readable or versioned JSON output. Use the dashboard for drill-down and evidence inspection.
+- Enable optional snapshot-scoped AI investigation. External processing requires explicit configuration and approval of the exact disclosure.
 
-StackSentry will operate locally as a modular monolith in a pnpm monorepo. TypeScript is the proposed primary implementation language. Discovery, static analysis, graph construction, and diagnostics will have explicit module boundaries. Deterministic diagnostics precede AI reasoning. Analysis treats repository contents as untrusted data and requires authorization before executing analyzed repository code.
+| Running product                                                 | What it shows                                                               |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| [Scan overview](docs/assets/screenshots/overview.png)           | Parsed source, inventory, relationship counts and execution stages          |
+| [Finding evidence](docs/assets/screenshots/evidence.png)        | Compose port advisory linked to configuration and Express listener evidence |
+| [Continuous monitoring](docs/assets/screenshots/monitoring.png) | Watcher health, pause and resume controls, and access to latest history     |
+| [Snapshot comparison](docs/assets/screenshots/comparison.png)   | The advisory removed after an incremental scan of the corrected fixture     |
 
-## Development status
+## Quick start
 
-The local platform stores scan history in SQLite, runs scans in workers, and exposes a loopback API and architecture dashboard. Build and start it using the [local startup instructions](docs/engineering/development-workflow.md#run-the-local-platform).
+Install Node.js 22.16.0 or later within the Node.js 22 line, Git, and pnpm 12.26.0. Clone the repository and enter the checkout.
 
-The dashboard can run optional, evidence-scoped model investigations. The investigation view requires an explicitly configured provider and offers disclosure review before sending data to a hosted provider. See the [model setup](docs/engineering/development-workflow.md#optional-model-investigations).
+```sh
+git clone https://github.com/SaiAdarshAbbineni/StackSentry.git
+cd StackSentry
+```
 
-The dashboard supports full and incremental scans, opt-in repository monitoring, and same-repository snapshot comparison. Local model investigations can request bounded read-only tools and accept follow-up questions tied to the original scan. [Monitoring walkthrough](docs/engineering/monitoring-and-comparison-walkthrough.md)
+On Windows PowerShell, authorize a single directory. This example scans the bundled fixture. The launcher installs from the lockfile, builds the workspace, and creates a private local token file if needed.
 
-The CLI discovers and profiles repositories, extracts JavaScript and TypeScript source evidence, builds a dependency graph, and reports deterministic findings. Run `pnpm cli scan .` for a summary, `pnpm cli scan . --format json` for the full report, or `pnpm cli graph .` and `pnpm cli diagnose .` for focused results. See the [analysis pipeline](docs/architecture/analysis-pipeline.md), [project status](docs/engineering/project-status.md), and [development workflow](docs/engineering/development-workflow.md).
+```powershell
+.\tools\start-local.ps1 -RepositoryRoot (Join-Path $PWD 'tools/fixtures/system-demo')
+```
 
-License selection is pending.
+On Linux or WSL, use the equivalent manual start.
+
+```sh
+export STACKSENTRY_ALLOWED_ROOTS="$PWD/tools/fixtures/system-demo"
+export STACKSENTRY_TOKEN_FILE="${XDG_DATA_HOME:-$HOME/.local/share}/StackSentry/api.token"
+pnpm install --frozen-lockfile
+pnpm build
+test -f "$STACKSENTRY_TOKEN_FILE" || node tools/create-local-token.mjs "$STACKSENTRY_TOKEN_FILE"
+pnpm start
+```
+
+Open `http://127.0.0.1:4318` after the listener starts. Paste the token from the private file into **Local session token**, register the authorized directory and choose **Start scan**. Ctrl+C stops the service. To demonstrate a finding and resolve it, copy the fixture and follow the [demo guide](docs/demo-guide.md).
+
+### CLI
+
+Run these commands from the checkout. Replace the fixture path with a repository you are authorized to analyze.
+
+```sh
+pnpm cli scan ./tools/fixtures/system-demo
+pnpm cli scan ./tools/fixtures/system-demo --redacted
+pnpm cli graph ./tools/fixtures/system-demo --format json
+pnpm cli diagnose ./tools/fixtures/system-demo
+```
+
+## Architecture
+
+```mermaid
+flowchart LR
+    CLI[CLI] --> Core[Scan orchestration]
+    UI[React dashboard] --> API[Fastify loopback API]
+    API --> Jobs[Bounded scan scheduler]
+    Jobs --> Workers[Node.js workers]
+    Workers --> Core
+    Core --> Inventory[Repository discovery]
+    Inventory --> AST[TypeScript AST and Compose parsing]
+    AST --> Model[Detailed graph and system projection]
+    Model --> Rules[Evidence-backed rules]
+    Workers --> Store[SQLite snapshots]
+    Store --> API
+```
+
+**Stack** TypeScript, Node.js, pnpm, React, Vite, Fastify, SQLite, Vitest, and Playwright. The CLI and platform share the scan pipeline. Warm scans reuse compatible extraction observations and rebuild conclusions against current files.
+
+## Diagnostic scope and limitations
+
+StackSentry detects supported unresolved imports, cycles and workspace dependency issues. System rules cover standalone Compose host-port overlaps and undefined dependencies, exact package policies and module environment contracts. Opt-in deployment contracts add target-port, client-origin, internal hostname and direct-route advisories.
+
+The initial scope is JavaScript and TypeScript, a bounded Dockerfile subset, and explicitly scoped standalone Compose. Dynamic module resolution and routing, effective Compose overlays and interpolation, runtime network state and service readiness remain outside supported analysis. Incomplete evidence can suppress findings. Static findings describe what the evidence supports.
+
+## Testing and security
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pnpm typecheck
+pnpm lint
+pnpm format:check
+pnpm test
+pnpm test:coverage
+node tools/verify-deployment.mjs
+```
+
+The [engineering workflow](docs/engineering/development-workflow.md) documents compiled and browser checks. The deployment verifier exercises 66 labeled scenarios and an incremental comparison. These are controlled results. See the [project status](docs/engineering/project-status.md) for hosted checks and open gates.
+
+The scanner treats repository content as untrusted data, never executes analyzed code, and does not start target containers. The dashboard uses loopback, bearer authentication and explicitly authorized roots. Local SQLite history is unencrypted, filesystem containment is best effort, and full reports can include sensitive identifiers. Use the redacted CLI summary when sharing counts. [Threat model](docs/security/local-platform-threat-model.md)
+
+## Roadmap
+
+Broader static configuration support, stronger containment, and deeper diagnostic evaluation are open engineering work. Runtime instrumentation and controlled remediation are future capabilities. StackSentry is under active development. License selection is pending.

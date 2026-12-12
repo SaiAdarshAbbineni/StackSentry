@@ -31,7 +31,7 @@ export function localDirectory(path: string): string {
   }
   try {
     if (!lstatSync(path).isDirectory()) throw new Error("Invalid directory.");
-    const canonical = realpathSync(path);
+    const canonical = realpathSync.native(path);
     if (relative(resolve(path), canonical) !== "")
       throw new Error("Path alias.");
     return canonical;

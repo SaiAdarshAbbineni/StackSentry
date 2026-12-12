@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -72,7 +73,10 @@ const snapshot: ScanSnapshot = {
 };
 
 beforeEach(() => {
-  sandbox = mkdtempSync(join(realpathSync(tmpdir()), "stacksentry-api-"));
+  // Resolve the trusted OS temp parent with the same native resolver as discovery.
+  sandbox = mkdtempSync(
+    join(realpathSync.native(tmpdir()), "stacksentry-api-"),
+  );
   root = join(sandbox, "repository");
   mkdirSync(root);
   storage = new ScanStorage({
@@ -102,6 +106,25 @@ const api = "/api/v1";
 function headers(extra: Record<string, string> = {}) {
   return { host: "127.0.0.1:0", authorization: "Bearer " + token, ...extra };
 }
+
+test("repository registration rejects an ancestor junction or symlink", async () => {
+  const alias = join(sandbox, "repository-alias");
+  mkdirSync(join(root, "nested"));
+  symlinkSync(root, alias, process.platform === "win32" ? "junction" : "dir");
+  expect(() => storage.registerRepository(join(alias, "nested"))).toThrow(
+    "Repository path resolves through an alias.",
+  );
+  const registered = await app.inject({
+    method: "POST",
+    url: api + "/repositories",
+    headers: headers(),
+    payload: { root: join(alias, "nested") },
+  });
+  expect(registered.statusCode).toBe(403);
+  expect(storage.registerRepository(join(root, "nested")).root).toBe(
+    realpathSync.native(join(root, "nested")),
+  );
+});
 
 test("investigations default to disabled and external calls need authenticated scan-scoped approval", async () => {
   const providers = () =>

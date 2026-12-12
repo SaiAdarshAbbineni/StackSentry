@@ -302,7 +302,7 @@ try {
   const restarted = await start();
   await authenticate(page, restarted);
   await page
-    .getByRole("button", { name: /stacksentry-browser-/ })
+    .getByRole("button", { name: "fixture", exact: true })
     .first()
     .click();
   await page.getByRole("button", { name: "Enable monitoring" }).waitFor();
@@ -342,11 +342,21 @@ try {
   }
   await page.getByRole("link", { name: "Repositories", exact: true }).click();
   await page.getByLabel("Absolute repository path").fill(bigger);
+  const registrationResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/v1/repositories",
+  );
   await page.getByRole("button", { name: "Register repository" }).click();
-  await page
-    .locator(".repository-strip")
-    .getByText(bigger, { exact: true })
-    .waitFor();
+  assert.equal((await registrationResponse).status(), 201);
+  const selectedRepository = storage
+    .listRepositories()
+    .find(({ root }) => root === bigger);
+  assert(selectedRepository);
+  await page.waitForFunction(
+    (id) => document.querySelector(".repository-strip select")?.value === id,
+    selectedRepository.id,
+  );
   await startButton.click();
   await page.getByText("Parsed source", { exact: true }).waitFor();
   const largeStart = performance.now();

@@ -69,7 +69,7 @@ export function repositoryRoot(
   let canonical: string;
   try {
     if (!lstatSync(root).isDirectory()) throw new Error("Not a directory.");
-    canonical = realpathSync(root);
+    canonical = realpathSync.native(root);
   } catch {
     throw new StorageError(
       "INVALID",

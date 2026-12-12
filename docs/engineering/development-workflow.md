@@ -2,6 +2,8 @@
 
 ## Run the local platform
 
+On Windows, `.\tools\start-local.ps1 -RepositoryRoot <absolute-directory>` installs with the lockfile, builds the workspace, creates a private token if needed, and starts the application without a model provider. Use `-UseExistingBuild` for an already prepared offline machine. The manual instructions below also support custom provider configuration.
+
 On Windows PowerShell, configure a token file and an allowed repository directory. Replace the example root with a path on your machine.
 
 ```powershell

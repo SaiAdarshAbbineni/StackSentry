@@ -263,12 +263,22 @@ export function SystemView({
   const model = system.data;
   return (
     <>
-      <section className="panel">
-        <h2>System architecture</h2>
-        <p>
-          {model.entities} entities · {model.relationships} relationships ·{" "}
-          {model.findings} system findings
-        </p>
+      <section className="panel system-panel">
+        <div className="system-heading">
+          <h2>System architecture</h2>
+          <div className="system-totals">
+            <span>
+              <strong>{model.entities}</strong> entities
+            </span>
+            <span>
+              <strong>{model.relationships}</strong> relationships
+            </span>
+            <span>
+              <strong>{model.findings}</strong>{" "}
+              {model.findings === 1 ? "finding" : "findings"}
+            </span>
+          </div>
+        </div>
         <p className="muted">
           Static observations and declared configuration. Runtime state is
           unknown.
@@ -307,14 +317,22 @@ export function SystemView({
         {!model.children.length && (
           <p className="muted">No child entities are recorded.</p>
         )}
-        <ul>
+        <ul className="entity-grid">
           {model.children.map((child) => (
             <li key={child.id}>
-              <button onClick={() => navigate([...trail, child])}>
-                {child.label}
-              </button>{" "}
-              {child.kind.toLowerCase().replaceAll("_", " ")}{" "}
-              {child.expandable && "· Expand"}
+              <button
+                className="system-entity"
+                data-kind={child.kind}
+                aria-label={child.label}
+                onClick={() => navigate([...trail, child])}
+              >
+                <small>
+                  <i aria-hidden="true" />
+                  {child.kind.toLowerCase().replaceAll("_", " ")}
+                </small>
+                <strong>{child.label}</strong>
+                <span aria-hidden="true">{child.expandable ? "›" : "↗"}</span>
+              </button>
             </li>
           ))}
         </ul>
@@ -329,15 +347,29 @@ export function SystemView({
       </section>
       <section className="panel">
         <h2>Relationships</h2>
-        {relationships.data?.items.map((edge) => (
-          <p key={edge.id}>
-            {edge.from} → {edge.to}{" "}
-            <small>
-              {edge.kind.replaceAll("_", " ").toLowerCase()} · {edge.certainty}{" "}
-              · {edge.count} observations
-            </small>
+        {relationships.isPending && <p role="status">Loading relationships…</p>}
+        {relationships.isError && (
+          <p role="alert">
+            Relationships could not load. Retry this view.{" "}
+            <button onClick={() => void relationships.refetch()}>
+              Retry relationships
+            </button>
           </p>
-        ))}
+        )}
+        <ul className="system-relationships">
+          {relationships.data?.items.map((edge) => (
+            <li key={edge.id}>
+              <strong>{edge.from}</strong>
+              <span aria-hidden="true">→</span>
+              <strong>{edge.to}</strong>
+              <small>
+                {edge.kind.replaceAll("_", " ").toLowerCase()} ·{" "}
+                {edge.certainty} · {edge.count}{" "}
+                {edge.count === 1 ? "observation" : "observations"}
+              </small>
+            </li>
+          ))}
+        </ul>
         {relationships.data?.items.length === 0 && (
           <p className="muted">No relationships in this scope.</p>
         )}
@@ -443,11 +475,27 @@ export function SystemView({
         <section className="panel">
           <h2>System findings</h2>
           {findings.data?.items.map((item) => (
-            <p key={item.id}>
-              <button onClick={() => setFinding(item.id)}>{item.title}</button>{" "}
-              {item.certainty}
+            <p key={item.id} className="system-advisory">
+              <button
+                aria-pressed={finding === item.id}
+                onClick={() => setFinding(item.id)}
+              >
+                {item.title}
+              </button>
+              <span className="badge warning">{item.certainty}</span>
             </p>
           ))}
+          {context.isFetching && (
+            <p role="status">Loading supporting evidence…</p>
+          )}
+          {context.isError && (
+            <p role="alert">
+              Evidence could not load. Select the finding to retry or{" "}
+              <button onClick={() => void context.refetch()}>
+                Retry evidence
+              </button>
+            </p>
+          )}
           {findingOffset > 0 && (
             <button
               onClick={() => setFindingOffset(Math.max(0, findingOffset - 25))}

@@ -216,10 +216,15 @@ function useProgress(token: string, id: string, enabled: boolean) {
   return progress?.id === id ? progress.stage : undefined;
 }
 
+function repositoryName(path: string) {
+  return path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
+}
+
 function Workspace({ token, exit }: { token: string; exit: () => void }) {
   const api = useMemo(() => makeApi(token), [token]);
   const client = useQueryClient();
   const [view, setView] = useState(readView);
+  const [navigationCollapsed, setNavigationCollapsed] = useState(false);
   const [repo, setRepo] = useState("");
   const [selected, setSelected] = useState("");
   const [focus, setFocus] = useState("");
@@ -355,7 +360,7 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
     remove.error,
   ];
   return (
-    <div className="shell">
+    <div className={navigationCollapsed ? "shell nav-collapsed" : "shell"}>
       <a
         className="skip"
         href="#content"
@@ -367,27 +372,49 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
         Skip to workspace
       </a>
       <aside className="sidebar">
-        <Brand />
-        <nav aria-label="Workspace">
+        <div className="sidebar-heading">
+          <Brand />
+          <button
+            className="sidebar-toggle"
+            aria-label={
+              navigationCollapsed ? "Expand navigation" : "Collapse navigation"
+            }
+            aria-controls="workspace-navigation"
+            aria-expanded={!navigationCollapsed}
+            onClick={() => setNavigationCollapsed((current) => !current)}
+          >
+            {navigationCollapsed ? "›" : "‹"}
+          </button>
+        </div>
+        <nav id="workspace-navigation" aria-label="Workspace">
           {navigation.map(([id, label]) => (
             <a
               key={id}
               href={"#" + id}
+              aria-label={label}
+              title={label}
               aria-current={view === id ? "page" : undefined}
               onClick={() => setFocus("")}
             >
-              {label}
+              <span className="nav-short" aria-hidden="true">
+                {label.slice(0, 2)}
+              </span>
+              <span className="nav-label">{label}</span>
             </a>
           ))}
         </nav>
         <div className="session">
-          <i /> Local session <button onClick={exit}>Disconnect</button>
+          <span className="session-label">
+            <i /> Local session
+          </span>
+          <button aria-label="Disconnect" title="Disconnect" onClick={exit}>
+            {navigationCollapsed ? "↪" : "Disconnect"}
+          </button>
         </div>
       </aside>
       <main id="content" className="workspace" tabIndex={-1}>
         <header className="page-head">
           <div>
-            <p className="eyebrow">Architecture workspace</p>
             <h1>{selectedTitle}</h1>
           </div>
           <div className="row">
@@ -408,8 +435,22 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
         </header>
         {registration.data && (
           <div className="repository-strip">
-            <span>Repository</span>
-            <code>{registration.data.root}</code>
+            <label className="repository-picker">
+              Repository
+              <select
+                value={repoId}
+                onChange={(event) => selectRepo(event.target.value)}
+              >
+                {(repositories.data?.some((entry) => entry.id === repoId)
+                  ? repositories.data
+                  : [registration.data, ...(repositories.data ?? [])]
+                ).map((entry) => (
+                  <option key={entry.id} value={entry.id} title={entry.root}>
+                    {repositoryName(entry.root)}
+                  </option>
+                ))}
+              </select>
+            </label>
             {job && <Badge value={job.status} />}
           </div>
         )}
@@ -502,8 +543,12 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
                     aria-pressed={repoId === entry.id}
                     onClick={() => selectRepo(entry.id)}
                   >
-                    {entry.root}
+                    {repositoryName(entry.root)}
                   </button>
+                  <details className="repo-path">
+                    <summary>Path</summary>
+                    <code>{entry.root}</code>
+                  </details>
                   <button
                     disabled={remove.isPending}
                     onClick={() => {
@@ -814,7 +859,7 @@ function Overview({ api, job }: { api: Api; job: Scan }) {
               ["Packages", values.packages],
               ["Graph nodes", values.nodes],
               ["Relationships", values.edges],
-              ["Findings", values.findings],
+              ["Source findings", values.findings],
             ].map(([label, value]) => (
               <div className="panel metric" key={label}>
                 <span>{label}</span>
@@ -852,7 +897,9 @@ function Overview({ api, job }: { api: Api; job: Scan }) {
               {values.languages.map(({ syntax, files }) => (
                 <div className="detail-row" key={syntax}>
                   <span>{syntax}</span>
-                  <strong>{files} files</strong>
+                  <strong>
+                    {files} {files === 1 ? "file" : "files"}
+                  </strong>
                 </div>
               ))}
             </section>

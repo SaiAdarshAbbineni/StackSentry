@@ -8,6 +8,13 @@ function monitoring(value: unknown) {
   return {
     mode: string(data.mode),
     health: string(data.health),
+    watchIssue:
+      data.watchIssue === undefined
+        ? null
+        : {
+            phase: string(object(data.watchIssue).phase),
+            code: string(object(data.watchIssue).code),
+          },
     pending: boolean(data.pending),
     reconciling: boolean(data.reconciling),
     stale: boolean(data.stale),
@@ -45,13 +52,38 @@ export function Monitoring({
     void client.invalidateQueries({ queryKey: ["scans", repo] });
   }, [client, repo, running, latest]);
   return (
-    <section className="panel">
-      <h2>Repository monitoring</h2>
+    <section className="panel monitoring-panel">
+      <div className="system-heading">
+        <h2>Repository monitoring</h2>
+        {current && (
+          <span
+            className={
+              "badge " +
+              (current.health === "healthy"
+                ? "completed"
+                : current.health === "degraded"
+                  ? "warning"
+                  : "")
+            }
+          >
+            {current.mode} · {current.health}
+          </span>
+        )}
+      </div>
+      {status.isPending && <p role="status">Loading watcher status…</p>}
       {current && (
         <>
-          <p>
-            {current.mode} · {current.health}
+          <p className="muted">
+            Monitoring queues incremental scans for changes under this
+            registered root.
           </p>
+          {current.watchIssue && (
+            <p className="notice">
+              Watch {current.watchIssue.phase.replaceAll("-", " ")} reported{" "}
+              {current.watchIssue.code}. Run an incremental scan to refresh
+              history while checking this directory.
+            </p>
+          )}
           {current.pending && (
             <p role="status">
               {current.reconciling
@@ -179,6 +211,15 @@ export function Changes({
       {new Date(item.createdAt).toLocaleString()} · {item.status}
     </option>
   ));
+  const groupLabels: Record<string, string> = {
+    systemFindings: "System findings",
+    systemEntities: "System entities",
+    systemRelationships: "System relationships",
+    nodes: "Source graph nodes",
+    relationships: "Source graph relationships",
+    findings: "Source findings",
+    packages: "Packages",
+  };
   return (
     <section className="panel">
       <h2>Compare architecture snapshots</h2>
@@ -210,41 +251,62 @@ export function Changes({
           </select>
         </label>
       </div>
+      {(!before || !after) && (
+        <p className="muted">
+          Choose the two scans to see what was added, removed, or changed.
+        </p>
+      )}
       {diff.isFetching && <p role="status">Comparing snapshots…</p>}
       {(diff.error || history.error) && (
         <p role="alert">{(diff.error ?? history.error)?.message}</p>
       )}
       {diff.data?.reason && <p className="notice">{diff.data.reason}</p>}
-      {diff.data?.groups.map((group) => (
-        <section className="finding" key={group.name}>
-          <h3>{group.name}</h3>
-          <p>
-            {group.counts[0]} added · {group.counts[1]} removed ·{" "}
-            {group.counts[2]} changed
-          </p>
+      {diff.data?.groups
+        .filter((group) => group.counts.some(Boolean))
+        .map((group) => (
+          <section className="finding" key={group.name}>
+            <h3>{groupLabels[group.name] ?? group.name}</h3>
+            <p>
+              {group.counts[0]} added · {group.counts[1]} removed ·{" "}
+              {group.counts[2]} changed
+            </p>
+            <ul>
+              {group.items.map((item) => (
+                <li key={item.id + item.change}>
+                  {item.change} · {item.label}{" "}
+                  {(group.name === "nodes" ||
+                    group.name === "packages" ||
+                    item.nodes[0]) && (
+                    <button
+                      onClick={() =>
+                        inspect(
+                          item.change === "removed" ? before : after,
+                          item.nodes[0] ?? item.id,
+                        )
+                      }
+                    >
+                      Inspect entity
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      {diff.data?.status === "complete" && (
+        <details className="unchanged-groups">
+          <summary>Unchanged comparison groups</summary>
           <ul>
-            {group.items.map((item) => (
-              <li key={item.id + item.change}>
-                {item.change} · {item.label}{" "}
-                {(group.name === "nodes" ||
-                  group.name === "packages" ||
-                  item.nodes[0]) && (
-                  <button
-                    onClick={() =>
-                      inspect(
-                        item.change === "removed" ? before : after,
-                        item.nodes[0] ?? item.id,
-                      )
-                    }
-                  >
-                    Inspect entity
-                  </button>
-                )}
-              </li>
-            ))}
+            {diff.data.groups
+              .filter((group) => !group.counts.some(Boolean))
+              .map((group) => (
+                <li key={group.name}>
+                  {groupLabels[group.name] ?? group.name}
+                </li>
+              ))}
           </ul>
-        </section>
-      ))}
+        </details>
+      )}
       <div className="toolbar">
         {offset > 0 && (
           <button onClick={() => setOffset(Math.max(0, offset - 20))}>

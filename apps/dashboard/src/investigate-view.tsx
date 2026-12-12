@@ -209,7 +209,7 @@ export function InvestigateView({
             {provider.processing === "external"
               ? "External processing"
               : provider.processing === "mock"
-                ? "Fixture provider"
+                ? "Mock provider (test fixture)"
                 : "Local processing"}
           </p>
           {(focus?.nodeId || focus?.findingId) && (
@@ -217,7 +217,7 @@ export function InvestigateView({
               Selected {focus.findingId ? "finding" : "graph node"} included.
             </p>
           )}
-          <form onSubmit={submit}>
+          <form className="investigation-form" onSubmit={submit}>
             <fieldset disabled={busy || shown !== null}>
               <legend>Architecture question</legend>
               <div className="toolbar filters">
