@@ -4,6 +4,42 @@ import { createHttpProvider } from "../src/provider.js";
 const input = { instruction: "Return JSON.", context: "{}" };
 const signal = () => new AbortController().signal;
 
+test("connection checks only configured metadata on the existing origin with no prompt", async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({ models: [{ name: "fixture:latest" }] }),
+    )
+    .mockResolvedValueOnce(Response.json({ id: "fixture/model" }));
+  const local = createHttpProvider(
+    {
+      kind: "ollama",
+      endpoint: "http://127.0.0.1:11434/api/chat",
+      model: "fixture",
+    },
+    request,
+  );
+  const hosted = createHttpProvider(
+    {
+      kind: "openai-compatible",
+      endpoint: "https://provider.example/v1/chat/completions",
+      model: "fixture/model",
+      credential: "fixture-only",
+    },
+    request,
+  );
+  await expect(local.checkConnection?.(signal())).resolves.toBe("available");
+  await expect(hosted.checkConnection?.(signal())).resolves.toBe("available");
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    new URL("http://127.0.0.1:11434/api/tags"),
+    new URL("https://provider.example/v1/models/fixture%2Fmodel"),
+  ]);
+  for (const [, options] of request.mock.calls) {
+    expect(options?.body).toBeUndefined();
+    expect(options?.redirect).toBe("error");
+  }
+});
+
 test("localhost adapter requests bounded non-streaming JSON and reports usage", async () => {
   const request = vi.fn<typeof fetch>().mockResolvedValue(
     Response.json({

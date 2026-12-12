@@ -44,3 +44,11 @@ An investigation labels model-generated observations, static interpretations, re
 | POST `/investigations/:id/cancel`     | Abort an active investigation and discard late output                        |
 
 The service supports two simultaneous investigations and up to 32 transient jobs and conversations. Inactive records expire after 15 minutes. It aborts production HTTP requests after 30 seconds by default, with a 90-second outer job deadline. Local providers can use up to three allowlisted JSON tool requests and one final answer. Hosted providers use one approved request. Submit the previous `conversationId` with the original scan ID for a follow-up. Use GET or DELETE on `/conversations/:id` to read metadata or reset a conversation. Up to three earlier user questions can be included within the context budget. The browser polls current state and links validated citations to the fixed snapshot.
+
+### System evidence and provider checks
+
+Local providers can request bounded system inventories, service port declarations and communication evidence. Tool responses omit raw repository strings and use opaque handles and fixed observation types. The model can ask for supporting evidence through existing citation handles but receives no raw source. The dashboard exposes the actual tool activities, evidence and plan review state. Hypotheses and alternatives require citations and are presented separately from observations.
+
+`POST /api/v1/ai/providers/check` performs a bounded metadata check for the configured model without invoking inference or sending snapshot evidence. Ollama uses model listing, and compatible hosted providers use model retrieval on the configured origin. Service compatibility with metadata routes can vary. [Ollama model listing](https://docs.ollama.com/api/tags) · [OpenAI model retrieval](https://developers.openai.com/api/reference/resources/models/methods/retrieve)
+
+Fix plans cover supported deployment, environment and package-policy findings. A fix plan does not provide a diff when source identity and freshness cannot be verified. [ADR 0016](../adr/0016-system-investigation-planning.md)

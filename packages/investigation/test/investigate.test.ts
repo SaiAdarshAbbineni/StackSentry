@@ -95,6 +95,147 @@ const response = (citation: string) =>
     ],
   });
 
+test("system fix plan uses same-snapshot evidence and rejects paths supplied as tool arguments", async () => {
+  const file = "compose.yaml";
+  const service = JSON.stringify(["service", file, "api"]);
+  const proof = "port-proof";
+  const finding = "target-port-finding";
+  const scoped: InvestigationScope = {
+    ...scope,
+    snapshot: {
+      ...snapshot,
+      system: {
+        schemaVersion: 1,
+        status: "completed",
+        entities: [{ id: service, kind: "SERVICE", evidence: [proof] }],
+        relationships: [
+          {
+            from: service,
+            to: "backend",
+            kind: "COMMUNICATES_WITH",
+            certainty: "declared",
+            evidence: [proof],
+          },
+        ],
+        findings: [
+          {
+            id: finding,
+            ruleId: "compose-application-target-port-mismatch",
+            certainty: "advisory",
+            entities: [service],
+            evidence: [proof],
+          },
+        ],
+        sources: [{ id: proof, file, line: 4, column: 7 }],
+        infrastructure: {
+          deployments: [
+            {
+              file,
+              complete: true,
+              services: [
+                {
+                  name: "api",
+                  ports: [{ target: 8000, published: 5000, protocol: "tcp" }],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  };
+  const prepared = prepareInvestigation(
+    scoped,
+    {
+      category: "remediation",
+      question: "Suggest a correction for the port finding.",
+      systemFindingId: finding,
+    },
+    signal(),
+  );
+  expect(
+    prepared.useTool(
+      {
+        name: "get_service_configuration",
+        arguments: { path: "compose.yaml" },
+      },
+      signal(),
+    ),
+  ).toBe(false);
+  const complete = vi
+    .fn<InvestigationProvider["complete"]>()
+    .mockResolvedValueOnce({
+      text: JSON.stringify({
+        tool: { name: "get_service_configuration", arguments: {} },
+      }),
+    })
+    .mockResolvedValueOnce({
+      text: JSON.stringify({
+        tool: { name: "get_communication_relationships", arguments: {} },
+      }),
+    })
+    .mockResolvedValueOnce({ text: response("R1") });
+  const result = await investigate(
+    createMockProvider(complete, true),
+    prepared,
+    signal(),
+  );
+  expect(result.plan).toMatchObject({
+    risk: "moderate",
+    patchPreview: "unavailable-with-snapshot-evidence",
+    reviewRequired: true,
+    locations: ["compose.yaml:4:7"],
+  });
+  expect(result.tools).toEqual([
+    "get_service_configuration · completed",
+    "get_communication_relationships · completed",
+  ]);
+  expect(complete.mock.calls[1]?.[0].context).toContain('"target":8000');
+  expect(complete.mock.calls[2]?.[0].context).toContain(
+    '"certainty":"declared"',
+  );
+  expect(complete.mock.calls[2]?.[0].context).not.toContain("compose.yaml");
+  expect(() =>
+    prepareInvestigation(
+      scope,
+      {
+        category: "remediation",
+        question: "Suggest a correction.",
+        systemFindingId: finding,
+      },
+      signal(),
+    ),
+  ).toThrow();
+});
+
+test("cancellation releases an investigation even if its provider ignores the signal", async () => {
+  const controller = new AbortController();
+  const prepared = prepareInvestigation(scope, request, controller.signal);
+  const complete = vi.fn<InvestigationProvider["complete"]>(
+    () => new Promise(() => {}),
+  );
+  const provider = createMockProvider(complete);
+  const running = investigate(provider, prepared, controller.signal);
+  await Promise.resolve();
+  expect(complete).toHaveBeenCalledOnce();
+  controller.abort();
+  await expect(running).rejects.toMatchObject({ code: "CANCELLED" });
+});
+
+test("cancelling before dispatch skips the provider call", async () => {
+  const controller = new AbortController();
+  const prepared = prepareInvestigation(scope, request, controller.signal);
+  const complete = vi.fn<InvestigationProvider["complete"]>();
+  const running = investigate(
+    createMockProvider(complete),
+    prepared,
+    controller.signal,
+  );
+  controller.abort();
+  await expect(running).rejects.toMatchObject({ code: "CANCELLED" });
+  expect(complete).not.toHaveBeenCalled();
+});
+
 test("local model tools operate on supplied handles and report actual execution", async () => {
   const prepared = prepareInvestigation(scope, request, signal());
   const complete = vi

@@ -7,6 +7,9 @@ import type { Api } from "./api.js";
 export interface InvestigationFocus {
   nodeId?: string;
   findingId?: string;
+  systemFindingId?: string;
+  systemEntityId?: string;
+  systemRelationshipId?: string;
   category?: string;
   question?: string;
 }
@@ -28,10 +31,18 @@ function job(value: unknown) {
   if (data.schemaVersion !== 1)
     throw new Error("Unexpected investigation version.");
   const result = data.result === undefined ? undefined : object(data.result);
+  const plan = result?.plan === undefined ? undefined : object(result.plan);
   return {
     id: string(data.id),
     conversationId: string(data.conversationId),
     state: string(data.state),
+    activity:
+      data.toolActivity === undefined
+        ? []
+        : list(data.toolActivity, (value) => {
+            const item = object(value);
+            return { name: string(item.name), status: string(item.status) };
+          }),
     error:
       data.error === undefined ? undefined : string(object(data.error).message),
     result: result && {
@@ -39,6 +50,15 @@ function job(value: unknown) {
       tools: result.tools === undefined ? [] : list(result.tools, string),
       truncated: boolean(result.truncated),
       limitations: list(result.limitations, string),
+      plan: plan && {
+        correction: string(plan.correction),
+        reason: string(plan.reason),
+        expectedImpact: string(plan.expectedImpact),
+        risks: string(plan.risks),
+        risk: string(plan.risk),
+        validation: string(plan.validation),
+        locations: list(plan.locations, string),
+      },
       claims: list(result.claims, (entry) => {
         const claim = object(entry);
         return {
@@ -111,6 +131,9 @@ export function InvestigateView({
     category,
     nodeId: focus?.nodeId,
     findingId: focus?.findingId,
+    systemFindingId: focus?.systemFindingId,
+    systemEntityId: focus?.systemEntityId,
+    systemRelationshipId: focus?.systemRelationshipId,
     conversationId: conversationId || undefined,
   };
   const start = useMutation({
@@ -124,6 +147,12 @@ export function InvestigateView({
       setConversationId(result.conversationId);
       setShown(null);
     },
+  });
+  const check = useMutation({
+    mutationFn: () =>
+      api("/ai/providers/check", (value) => string(object(value).status), {
+        method: "POST",
+      }),
   });
   const reset = useMutation({
     mutationFn: () =>
@@ -181,6 +210,9 @@ export function InvestigateView({
   return (
     <section className="panel">
       <h2>Investigate this scan</h2>
+      <p className="muted">
+        Snapshot <code>{scanId}</code>
+      </p>
       {conversationId && (
         <div className="toolbar">
           <p>Follow-ups use this scan and up to three previous questions.</p>
@@ -212,9 +244,33 @@ export function InvestigateView({
                 ? "Mock provider (test fixture)"
                 : "Local processing"}
           </p>
-          {(focus?.nodeId || focus?.findingId) && (
+          <div className="toolbar">
+            <button disabled={check.isPending} onClick={() => check.mutate()}>
+              {check.isPending
+                ? "Checking provider…"
+                : "Check provider connection"}
+            </button>
+            {check.data && (
+              <span role="status">
+                {(
+                  {
+                    available: "Configured model found",
+                    "model-not-found": "Configured model was not found",
+                    mock: "Mock provider is active",
+                    unsupported: "Provider has no metadata check",
+                  } as Record<string, string>
+                )[check.data] ?? "Provider check complete"}
+              </span>
+            )}
+            {check.error && <p role="alert">{check.error.message}</p>}
+          </div>
+          {(focus?.nodeId || focus?.findingId || focus?.systemFindingId) && (
             <p>
-              Selected {focus.findingId ? "finding" : "graph node"} included.
+              Selected{" "}
+              {focus.findingId || focus.systemFindingId
+                ? "finding"
+                : "graph node"}{" "}
+              included.
             </p>
           )}
           <form className="investigation-form" onSubmit={submit}>
@@ -310,6 +366,18 @@ export function InvestigateView({
       {status.data?.state === "cancelled" && (
         <p role="status">Investigation cancelled.</p>
       )}
+      {status.data?.state === "running" && !!status.data.activity.length && (
+        <section aria-label="Tool activity">
+          <h3>Tool activity</h3>
+          <ul>
+            {status.data.activity.map(({ name, status }, index) => (
+              <li key={index}>
+                {name} · {status}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {[
         providers.error,
         reset.error,
@@ -328,6 +396,36 @@ export function InvestigateView({
       {status.data?.error && <p role="alert">{status.data.error}</p>}
       {result && (
         <>
+          {result.plan && (
+            <section className="finding">
+              <h3>Proposed correction</h3>
+              <p>
+                <span className="badge warning">
+                  {result.plan.risk} risk · Owner review required
+                </span>
+              </p>
+              <p>{result.plan.correction}</p>
+              <p>{result.plan.reason}</p>
+              <h4>Expected architectural impact</h4>
+              <p>{result.plan.expectedImpact}</p>
+              <h4>Potential impact and side effects</h4>
+              <p>{result.plan.risks}</p>
+              <h4>Validation</h4>
+              <p>{result.plan.validation}</p>
+              <h4>Affected evidence</h4>
+              <ul>
+                {result.plan.locations.map((location) => (
+                  <li key={location}>
+                    <code>{location}</code>
+                  </li>
+                ))}
+              </ul>
+              <p className="muted">
+                Patch preview unavailable. This snapshot has evidence
+                coordinates but no verified source version for a diff.
+              </p>
+            </section>
+          )}
           {result.tools.length > 0 && (
             <p>Model tool requests: {result.tools.join(", ")}</p>
           )}

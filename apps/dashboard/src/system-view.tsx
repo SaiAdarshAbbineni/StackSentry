@@ -40,10 +40,16 @@ export function SystemView({
   api,
   scanId,
   inspect,
+  investigateFinding,
+  investigateEntity,
+  investigateCommunication,
 }: {
   api: Api;
   scanId: string;
   inspect: (id: string) => void;
+  investigateFinding: (id: string) => void;
+  investigateEntity: (id: string) => void;
+  investigateCommunication: (id: string) => void;
 }) {
   const [trail, setTrail] = useState([{ id: "system", label: "System" }]);
   const [offset, setOffset] = useState(0);
@@ -300,6 +306,11 @@ export function SystemView({
           ))}
         </nav>
         <h3>{model.parent.label}</h3>
+        {current !== "system" && (
+          <button onClick={() => investigateEntity(current)}>
+            Investigate this component
+          </button>
+        )}
         {model.parent.graphId && (
           <button
             onClick={() => {
@@ -367,6 +378,11 @@ export function SystemView({
                 {edge.certainty} · {edge.count}{" "}
                 {edge.count === 1 ? "observation" : "observations"}
               </small>
+              {edge.kind === "COMMUNICATES_WITH" && (
+                <button onClick={() => investigateCommunication(edge.id)}>
+                  Investigate communication
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -511,6 +527,9 @@ export function SystemView({
           {context.data && (
             <div className="finding">
               <h3>Investigation context</h3>
+              <button onClick={() => investigateFinding(finding)}>
+                Investigate and plan a correction
+              </button>
               <p>{context.data.guidance}</p>
               {context.data.entities.map((item) => (
                 <p key={item.id}>{item.label}</p>

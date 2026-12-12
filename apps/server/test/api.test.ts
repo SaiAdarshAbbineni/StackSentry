@@ -244,6 +244,17 @@ test("investigations default to disabled and external calls need authenticated s
     disclosure: transcript.json<{ fingerprint: string }>().fingerprint,
   });
   expect(next.statusCode).toBe(202);
+  await vi.waitFor(async () => {
+    const id = next.json<{ id: string }>().id;
+    expect(
+      (
+        await app.inject({
+          url: api + "/ai/investigations/" + id,
+          headers: headers(),
+        })
+      ).json(),
+    ).toMatchObject({ state: "completed" });
+  });
   const convo = api + "/ai/conversations/" + conversationId;
   expect(
     (await app.inject({ url: convo, headers: headers() })).json(),

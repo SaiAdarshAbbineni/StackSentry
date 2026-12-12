@@ -27,6 +27,7 @@ type Job = {
   state: "running" | "completed" | "failed" | "cancelled";
   createdAt: number;
   result?: InvestigationResult;
+  toolActivity: { name: string; status: string }[];
   error?: { code: string; message: string };
   abort: AbortController;
 };
@@ -38,6 +39,9 @@ const properties = {
   category: { type: "string", enum: [...categories] },
   nodeId: { type: "string", minLength: 1, maxLength: 4096 },
   findingId: { type: "string", minLength: 1, maxLength: 4096 },
+  systemFindingId: { type: "string", minLength: 1, maxLength: 4096 },
+  systemEntityId: { type: "string", minLength: 1, maxLength: 4096 },
+  systemRelationshipId: { type: "string", minLength: 1, maxLength: 4096 },
   conversationId: uuid,
 };
 const body = {
@@ -60,6 +64,7 @@ function publicJob({
   state,
   createdAt,
   result,
+  toolActivity,
   error,
 }: Job) {
   return {
@@ -70,6 +75,7 @@ function publicJob({
     state,
     createdAt,
     result,
+    toolActivity,
     error,
   };
 }
@@ -185,6 +191,24 @@ export function registerInvestigations(
     externalDisclosureRequired: provider?.processing === "external",
     contextBytes,
   }));
+  let checking = false;
+  app.post(prefix + "/providers/check", async () => {
+    const model = active();
+    if (model.processing === "mock") return { status: "mock" };
+    if (!model.checkConnection) return { status: "unsupported" };
+    if (checking)
+      throw new ApiError(
+        429,
+        "AI_CAPACITY",
+        "A provider check is already running.",
+      );
+    checking = true;
+    try {
+      return { status: await model.checkConnection(AbortSignal.timeout(5500)) };
+    } finally {
+      checking = false;
+    }
+  });
   app.post<{ Body: Body }>(
     prefix + "/disclosure-preview",
     { schema: { body } },
@@ -312,6 +336,7 @@ export function registerInvestigations(
         state: "running",
         createdAt: Date.now(),
         abort,
+        toolActivity: prepared.toolEvents,
       };
       const timeout = AbortSignal.timeout(90_000);
       const signal = AbortSignal.any([abort.signal, timeout]);

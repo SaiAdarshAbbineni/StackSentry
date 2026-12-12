@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { boolean, list, number, object, scan, string } from "./api.js";
 import type { Api } from "./api.js";
+import type { InvestigationFocus } from "./investigate-view.js";
 
 function monitoring(value: unknown) {
   const data = object(value);
@@ -182,10 +183,12 @@ export function Changes({
   api,
   repo,
   inspect,
+  investigate,
 }: {
   api: Api;
   repo: string;
   inspect: (scan: string, node: string) => void;
+  investigate: (scan: string, focus: InvestigationFocus) => void;
 }) {
   const [before, setBefore] = useState("");
   const [after, setAfter] = useState("");
@@ -286,6 +289,26 @@ export function Changes({
                       }
                     >
                       Inspect entity
+                    </button>
+                  )}
+                  {(group.name === "systemFindings" ||
+                    group.name === "nodes") && (
+                    <button
+                      onClick={() =>
+                        investigate(
+                          item.change === "removed" ? before : after,
+                          {
+                            ...(group.name === "systemFindings"
+                              ? { systemFindingId: item.id }
+                              : { nodeId: item.id }),
+                            category: "diagnostic",
+                            question:
+                              "Explain the evidence for this change's entity in the selected snapshot.",
+                          },
+                        )
+                      }
+                    >
+                      Investigate snapshot evidence
                     </button>
                   )}
                 </li>

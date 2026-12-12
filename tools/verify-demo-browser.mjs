@@ -17,6 +17,7 @@ import { registerDashboard } from "../apps/server/dist/dashboard.js";
 import { createLocalApi } from "../apps/server/dist/index.js";
 import { ScanScheduler } from "../packages/jobs/dist/index.js";
 import { ScanStorage } from "../packages/storage/dist/index.js";
+import { createMockProvider } from "../packages/investigation/dist/index.js";
 
 const temp = await mkdtemp(join(await realpath(tmpdir()), "stacksentry-demo-"));
 const fixture = fileURLToPath(
@@ -25,6 +26,88 @@ const fixture = fileURLToPath(
 const dist = fileURLToPath(new URL("../apps/dashboard/dist/", import.meta.url));
 const root = join(temp, "system-demo");
 const output = process.env.STACKSENTRY_DEMO_SCREENSHOTS;
+const ai = process.argv.includes("--ai");
+const demoQuestions = [
+  "Explain this repository's architecture.",
+  "How do the frontend and backend communicate?",
+  "Why might this application fail to communicate through its Docker configuration?",
+  "Which files support this diagnosis?",
+  "What could be affected by correcting the port?",
+  "Propose a correction and show its patch preview where sufficient authorized evidence exists.",
+];
+const mock = createMockProvider(({ context }) => {
+  const data = JSON.parse(context);
+  const actions = [
+    "get_system_architecture",
+    "get_communication_relationships",
+    "get_service_configuration",
+  ];
+  const next = actions[data.toolEvents?.length ?? 0];
+  const sources = data.rows.filter(({ kind }) =>
+    [
+      "system-finding",
+      "system-architecture",
+      "communication",
+      "service-configuration",
+    ].includes(kind),
+  );
+  if (next)
+    return Promise.resolve({
+      text: JSON.stringify({ tool: { name: next, arguments: {} } }),
+    });
+  const answer = [
+    [
+      "The snapshot inventories a system of application, package and service entities.",
+      "system-architecture",
+      "observation",
+    ],
+    [
+      "The snapshot shows a declared communication relationship. Runtime connectivity is unknown.",
+      "communication",
+      "observation",
+    ],
+    [
+      "A container target that differs from the application listener could prevent requests from reaching the application.",
+      "system-finding",
+      "hypothesis",
+    ],
+    [
+      "The cited advisory links Compose configuration and the application listener evidence.",
+      "system-finding",
+      "observation",
+    ],
+    [
+      "Changing the published mapping could affect host clients. Verify both the host and container ports.",
+      "service-configuration",
+      "hypothesis",
+    ],
+    [
+      "Review the intended listener and align the container target before rescanning.",
+      "system-finding",
+      "recommendation",
+    ],
+  ][demoQuestions.indexOf(data.question)];
+  const reference = sources.find(
+    (row) =>
+      row.kind === answer?.[1] &&
+      (row.kind !== "communication" || row.certainty === "declared"),
+  );
+  assert(reference);
+  if (reference.kind === "system-finding")
+    assert.equal(reference.rule, "compose-application-target-port-mismatch");
+  return Promise.resolve({
+    text: JSON.stringify({
+      status: "answered",
+      claims: [
+        {
+          kind: answer[2],
+          text: answer[0],
+          citations: [reference.handle],
+        },
+      ],
+    }),
+  });
+}, true);
 const token = randomBytes(32).toString("hex");
 let browser;
 let storage;
@@ -38,7 +121,14 @@ try {
   await writeFile(compose, broken);
   storage = new ScanStorage({ filename: join(temp, "history.sqlite") });
   const jobs = new ScanScheduler(storage);
-  app = createLocalApi({ storage, jobs, token, allowedRoots: [root], port: 0 });
+  app = createLocalApi({
+    storage,
+    jobs,
+    token,
+    allowedRoots: [root],
+    port: 0,
+    ...(ai ? { investigationProvider: mock } : {}),
+  });
   registerDashboard(app, dist);
   const address = await app.listen({ port: 0, host: "127.0.0.1" });
   browser = await chromium.launch(
@@ -122,6 +212,45 @@ try {
     element.scrollIntoView({ block: "center" }),
   );
   await capture("evidence.png");
+  if (ai) {
+    await button("Investigate and plan a correction").click();
+    await heading("Investigate this scan").waitFor();
+    await page
+      .getByText("Mock provider (test fixture)", { exact: false })
+      .waitFor();
+    await button("Check provider connection").click();
+    await page.getByText("Mock provider is active", { exact: true }).waitFor();
+    for (const [index, question] of demoQuestions.entries()) {
+      await page.getByLabel("Question", { exact: true }).fill(question);
+      const acceptedResponse = page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          new URL(response.url()).pathname === "/api/v1/ai/investigations",
+      );
+      await button(index === 0 ? "Investigate" : "Ask follow-up").click();
+      const accepted = await acceptedResponse;
+      assert.equal(accepted.status(), 202);
+      const { id } = await accepted.json();
+      const result = await page.waitForResponse(
+        async (response) =>
+          response.request().method() === "GET" &&
+          response.url().endsWith("/ai/investigations/" + id) &&
+          (await response.json()).state === "completed",
+      );
+      const job = await result.json();
+      assert.equal(job.result.status, "answered");
+      assert.equal(job.result.tools.length, 3);
+      assert(job.result.claims.every((claim) => claim.citations.length));
+      if (index === 2) assert.equal(job.result.claims[0].kind, "hypothesis");
+    }
+    await heading("Proposed correction").waitFor();
+    await heading("Expected architectural impact").waitFor();
+    await page
+      .getByText("Patch preview unavailable.", { exact: false })
+      .waitFor();
+    await capture("investigation-mock.png");
+    await go("Architecture");
+  }
   await button("Detailed graph").click();
   await heading("Graph canvas").waitFor();
   await button("Fit graph").click();
@@ -141,6 +270,13 @@ try {
   await systemFindings.getByText("0 added · 1 removed · 0 changed").waitFor();
   await systemFindings.scrollIntoViewIfNeeded();
   await capture("comparison.png");
+  if (ai) {
+    await systemFindings
+      .getByRole("button", { name: "Investigate snapshot evidence" })
+      .click();
+    await heading("Investigate this scan").waitFor();
+    await page.getByText(before.id, { exact: true }).waitFor();
+  }
 
   await go("Repositories");
   await button("Enable monitoring").click();
@@ -153,6 +289,10 @@ try {
   console.log(
     "Verified the offline demo in Chrome or Chromium: repository registration, port evidence, cached rescan, resolved advisory and monitoring.",
   );
+  if (ai)
+    console.log(
+      "Verified six cited mock answers and three actual tool calls per answer.",
+    );
 } finally {
   await browser?.close();
   await app?.close();

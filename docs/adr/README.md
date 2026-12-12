@@ -17,6 +17,7 @@ Use this directory to record architectural decisions and the reasoning behind th
 - [ADR 0013. Local investigation tools and continuity](0013-local-investigation-tools-and-continuity.md) is proposed.
 - [ADR 0014. Additive system architecture layer](0014-system-architecture-layer.md) is proposed.
 - [ADR 0015. Explicit deployment contracts](0015-explicit-deployment-contracts.md) is proposed.
+- [ADR 0016. System-scoped investigation and fix planning](0016-system-investigation-planning.md) is proposed.
 
 ## Proposed convention
 

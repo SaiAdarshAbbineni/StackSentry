@@ -57,6 +57,8 @@ pnpm start
 
 Hosted integration requires `STACKSENTRY_AI_PROVIDER=openai-compatible`, `STACKSENTRY_AI_EXTERNAL=1`, a trusted HTTPS Chat Completions endpoint, a configured model, and a credential supplied as `STACKSENTRY_AI_API_KEY` in the server process environment. Avoid command history, source-controlled files, and printed environment dumps when provisioning it. Other processes able to inspect that environment may also read its secrets. The browser must review and authorize each preview before the local server makes the request. `STACKSENTRY_AI_CONTEXT_BYTES` adjusts the context budget from 1,024 to 32,000 bytes. No model download or background network probe runs at startup.
 
+Use **Check provider connection** in Investigate to check the configured model. Ollama uses its local model list. The hosted adapter uses the corresponding model metadata endpoint, which some compatible gateways may not implement. Both checks send only a metadata request. For the placement demo, use the reproducible offline browser workflow. [Architecture agent demonstration](agent-investigation-demo.md)
+
 ## Install and verify
 
 Run these commands from the repository root. In PowerShell, use `pnpm.cmd` if script execution policy blocks the PowerShell shim.

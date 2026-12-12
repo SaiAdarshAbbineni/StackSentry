@@ -17,6 +17,9 @@ export interface InvestigationProvider {
   readonly destination?: string;
   readonly mode: "fixture" | "json";
   readonly tools?: true;
+  checkConnection?(
+    signal: AbortSignal,
+  ): Promise<"available" | "model-not-found">;
   complete(input: ProviderInput, signal: AbortSignal): Promise<ProviderOutput>;
 }
 
@@ -146,7 +149,7 @@ export function createHttpProvider(
   const timeout = options.timeoutMs ?? 30_000;
   const maxOutput = options.maxOutputTokens ?? 1200;
   if (
-    !/^[a-z0-9._:/@-]{1,128}$/iu.test(options.model) ||
+    !/^[a-z0-9][a-z0-9._:/@-]{0,127}$/iu.test(options.model) ||
     !Number.isInteger(timeout) ||
     timeout < 1 ||
     timeout > 90_000 ||
@@ -172,6 +175,57 @@ export function createHttpProvider(
     destination: endpoint.href,
     mode: "json",
     ...(local ? { tools: true } : {}),
+    async checkConnection(signal) {
+      const target = new URL(endpoint);
+      target.pathname = local
+        ? "/api/tags"
+        : endpoint.pathname.replace(
+            /\/chat\/completions$/u,
+            "/models/" + encodeURIComponent(model),
+          );
+      const timeoutSignal = AbortSignal.timeout(Math.min(timeout, 5000));
+      try {
+        const combined = AbortSignal.any([signal, timeoutSignal]);
+        combined.throwIfAborted();
+        const response = await request(target, {
+          headers,
+          redirect: "error",
+          signal: combined,
+        });
+        if (!response.ok) {
+          void response.body?.cancel().catch(() => undefined);
+          if (!local && response.status === 404) return "model-not-found";
+          throw providerFailure();
+        }
+        const decoded = record(await readResponse(response));
+        if (local) {
+          if (!Array.isArray(decoded?.models)) throw providerFailure();
+          const tag = model.slice(model.lastIndexOf("/") + 1).includes(":")
+            ? model
+            : model + ":latest";
+          return (decoded.models as unknown[]).some((item) => {
+            const name = record(item)?.name;
+            return name === model || name === tag;
+          })
+            ? "available"
+            : "model-not-found";
+        }
+        if (decoded?.id !== model) throw providerFailure();
+        return "available";
+      } catch {
+        if (signal.aborted)
+          throw new InvestigationError(
+            "CANCELLED",
+            "Provider check cancelled.",
+          );
+        if (timeoutSignal.aborted)
+          throw new InvestigationError("TIMEOUT", "Provider check timed out.");
+        throw new InvestigationError(
+          "PROVIDER",
+          "Model metadata could not be read. Check the configured endpoint, credentials and model.",
+        );
+      }
+    },
     async complete(input, signal) {
       const timer = AbortSignal.timeout(timeout);
       const combined = AbortSignal.any([timer, signal]);

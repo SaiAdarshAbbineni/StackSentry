@@ -477,6 +477,11 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
               setFocus(node);
               go("graph");
             }}
+            investigate={(scanId, context) => {
+              setSelected(scanId);
+              setQuestionFocus({ ...context, scanId });
+              go("investigate");
+            }}
           />
         )}
         {inFlight && (
@@ -611,6 +616,30 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
                   api={api}
                   scanId={job.id}
                   inspect={(id) => setFocus(id)}
+                  investigateEntity={(id) =>
+                    investigate({
+                      systemEntityId: id,
+                      category: "dependency",
+                      question:
+                        "Explain this component and its role in the stored architecture.",
+                    })
+                  }
+                  investigateCommunication={(id) =>
+                    investigate({
+                      systemRelationshipId: id,
+                      category: "api",
+                      question:
+                        "Explain this communication relationship and its supporting evidence.",
+                    })
+                  }
+                  investigateFinding={(id) =>
+                    investigate({
+                      systemFindingId: id,
+                      category: "remediation",
+                      question:
+                        "Explain this finding, consider alternative explanations and suggest a correction supported by the snapshot.",
+                    })
+                  }
                 />
               ) : (
                 <Suspense
