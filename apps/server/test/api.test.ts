@@ -188,6 +188,38 @@ test("investigations default to disabled and external calls need authenticated s
     (await call("disclosure-preview", { ...payload, scanId: oldJob.id }))
       .statusCode,
   ).toBe(403);
+  const baseline = storage.createScan(repo.id);
+  storage.claimNextScan();
+  storage.finishScan(baseline.id, "COMPLETED", snapshot);
+  const pair = { ...payload, comparisonScanId: baseline.id };
+  expect(
+    (
+      await call("disclosure-preview", {
+        ...payload,
+        comparisonScanId: oldJob.id,
+      })
+    ).statusCode,
+  ).toBe(403);
+  expect(
+    (await call("disclosure-preview", { ...payload, comparisonScanId: job.id }))
+      .statusCode,
+  ).toBe(409);
+  const comparison = await call("disclosure-preview", pair);
+  expect(comparison.statusCode).toBe(200);
+  const disclosure = comparison.json<{
+    questionAndEvidence: string;
+    fingerprint: string;
+  }>();
+  expect(disclosure.questionAndEvidence).toContain("snapshot-comparison");
+  expect(disclosure.questionAndEvidence).not.toContain(baseline.id);
+  expect(
+    (
+      await call("investigations", {
+        ...payload,
+        disclosure: disclosure.fingerprint,
+      })
+    ).statusCode,
+  ).toBe(403);
   const preview = await call("disclosure-preview", payload);
   expect(preview.statusCode).toBe(200);
   const { fingerprint } = preview.json<{ fingerprint: string }>();
@@ -224,6 +256,12 @@ test("investigations default to disabled and external calls need authenticated s
   const done = await app.inject({ url: location, headers: headers() });
   expect(done.json()).toMatchObject({
     state: "completed",
+    telemetry: {
+      provider: "mock",
+      model: "fixture",
+      toolCalls: 0,
+      durationMs: expect.any(Number) as number,
+    },
     result: { status: "answered", scanId: job.id },
   });
   expect(complete).toHaveBeenCalledTimes(1);
@@ -259,6 +297,30 @@ test("investigations default to disabled and external calls need authenticated s
   expect(
     (await app.inject({ url: convo, headers: headers() })).json(),
   ).toMatchObject({ turns: 2, scanId: job.id });
+  const pairJob = await call("investigations", {
+    ...pair,
+    disclosure: disclosure.fingerprint,
+  });
+  expect(pairJob.statusCode).toBe(202);
+  const paired = pairJob.json<{ id: string; conversationId: string }>();
+  const pairedUrl = api + "/ai/investigations/" + paired.id;
+  await vi.waitFor(async () => {
+    expect(
+      (await app.inject({ url: pairedUrl, headers: headers() })).json(),
+    ).toMatchObject({ state: "completed", comparisonScanId: baseline.id });
+  });
+  expect(
+    (
+      await call("disclosure-preview", {
+        ...payload,
+        conversationId: paired.conversationId,
+      })
+    ).statusCode,
+  ).toBe(409);
+  storage.deleteScan(baseline.id);
+  expect(
+    (await app.inject({ url: pairedUrl, headers: headers() })).statusCode,
+  ).toBe(404);
   const sameRepoOtherScan = storage.createScan(repo.id);
   storage.claimNextScan();
   storage.finishScan(sameRepoOtherScan.id, "COMPLETED", snapshot);

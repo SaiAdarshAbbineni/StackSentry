@@ -1,6 +1,6 @@
-# StackSentry live demo
+# StackSentry placement demo
 
-Allow five minutes. The demo runs on loopback, uses a temporary copy of the bundled fixture, and works offline after dependencies and the workspace build are available. It does not start the target application, build containers, or call an AI provider.
+The demo runs on loopback and uses a temporary copy of the bundled fixture. The architecture walkthrough works offline after the workspace build. Live model investigation is optional. The demo does not start the target application or build its containers. [AI demo and provider setup](engineering/agent-investigation-demo.md)
 
 ## Prepare and start
 
@@ -13,10 +13,11 @@ Copy-Item -LiteralPath 'tools/fixtures/system-demo' -Destination $demo -Recurse
 $compose = Join-Path $demo 'compose.yaml'
 [IO.File]::WriteAllText($compose, [IO.File]::ReadAllText($compose).Replace('5000:8080', '5000:8000'))
 $data = Join-Path $env:LOCALAPPDATA 'StackSentry-demo'
-.\tools\start-local.ps1 -RepositoryRoot $demo -DataDirectory $data
+$launch = @{ RepositoryRoot = $demo; DataDirectory = $data }
+.\tools\start-local.ps1 @launch
 ```
 
-After a successful build you can use `-UseExistingBuild` to skip installation and rebuilding. Open the private token file printed by the script and paste its contents into **Local session token**. Keep the token out of screen recordings.
+After a successful build you can use `-UseExistingBuild` to skip installation and rebuilding. To include live AI, configure a provider before launching and add `-EnableAI` to the same command. Open the private token file printed by the script and paste its contents into **Local session token**. Keep the token out of screen recordings. [Provider setup](engineering/agent-investigation-demo.md#configure-a-live-provider)
 
 On Linux, perform the same setup from the checkout. Skip the install and build lines on an already prepared offline machine.
 
@@ -47,6 +48,6 @@ pnpm start
 6. Click **Incremental scan** and wait for completion. Open **Architecture changes**, choose the original broken scan under **Before snapshot** and the corrected incremental scan under **After snapshot**. Point out the removed system finding. StackSentry compares static snapshots, so the removal does not establish runtime service health.
 7. If time permits, open **Repositories** and enable monitoring. Explain that monitoring queues incremental scans and that a degraded watcher calls for a manual scan. Stop monitoring before leaving the demo.
 
-Keep AI disabled for the live demo. The automated browser checks use a labeled mock provider. To verify the architecture workflow without opening a browser, run `node tools/verify-deployment.mjs` after building.
+For the live AI walkthrough, select the port finding, open **Investigate and plan a correction**, and check the configured provider. Run the six questions before the incremental correction. Run `node tools/verify-deployment.mjs` after building to verify the architecture workflow without opening a browser. [AI walkthrough](engineering/agent-investigation-demo.md)
 
-The separate demo browser verifier runs the above flow with real local HTTP, a worker, and SQLite. After building, run `node tools/verify-demo-browser.mjs`. Set `STACKSENTRY_BROWSER_CHANNEL=chrome` to use installed Chrome and `STACKSENTRY_DEMO_SCREENSHOTS=docs/assets/screenshots` to refresh the five screenshots.
+The browser verifier runs the flow with real local HTTP, a worker, and SQLite. Choose architecture only, the labeled offline mock, or explicitly configured local Ollama. [Browser verification commands](engineering/agent-investigation-demo.md)

@@ -43,7 +43,7 @@ let workers: ControlledWorker[];
 let repositories: string[];
 
 beforeEach(() => {
-  root = mkdtempSync(join(realpathSync(tmpdir()), "stacksentry-jobs-"));
+  root = mkdtempSync(join(realpathSync.native(tmpdir()), "stacksentry-jobs-"));
   filename = join(root, "data", "history.sqlite");
   store = new ScanStorage({ filename });
   workers = [];

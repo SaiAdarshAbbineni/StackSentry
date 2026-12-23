@@ -19,6 +19,9 @@ Use this directory to record architectural decisions and the reasoning behind th
 - [ADR 0015. Explicit deployment contracts](0015-explicit-deployment-contracts.md) is proposed.
 - [ADR 0016. System-scoped investigation and fix planning](0016-system-investigation-planning.md) is proposed.
 
+- [ADR 0017. Local structured inference and authorized comparison](0017-local-structured-inference.md) is proposed.
+- [ADR 0018. Runtime observation sessions](0018-runtime-observation-sessions.md) is proposed.
+
 ## Proposed convention
 
 Give each ADR a sequential filename such as `0001-example-decision.md`. Include the status, context, options considered, decision or proposal, and consequences. Record an approval reference when a decision is accepted.

@@ -2,7 +2,7 @@
 
 ## Boundary
 
-An optional private investigation package consumes one persisted scan and the existing graph query API. Core, CLI, and scan workers have no AI dependency. The server resolves the authorized scan before building an investigation. One investigation owns one question and one fixed snapshot. Session state and results have bounded in-memory lifetimes.
+An optional private investigation package consumes one persisted scan and the existing graph query API. Core, CLI, and scan workers have no AI dependency. The server resolves the authorized scan before building an investigation. One investigation owns one question and one active snapshot. Optional comparisonScanId adds fixed baseline change counts after both scopes are checked. The preview, job and conversation bind both IDs. [ADR 0017](../adr/0017-local-structured-inference.md) Session state and results have bounded in-memory lifetimes.
 
 ```mermaid
 flowchart LR
@@ -43,9 +43,11 @@ An investigation labels model-generated observations, static interpretations, re
 | GET `/investigations/:id`             | Read its status or validated claims                                          |
 | POST `/investigations/:id/cancel`     | Abort an active investigation and discard late output                        |
 
-The service supports two simultaneous investigations and up to 32 transient jobs and conversations. Inactive records expire after 15 minutes. It aborts production HTTP requests after 30 seconds by default, with a 90-second outer job deadline. Local providers can use up to three allowlisted JSON tool requests and one final answer. Hosted providers use one approved request. Submit the previous `conversationId` with the original scan ID for a follow-up. Use GET or DELETE on `/conversations/:id` to read metadata or reset a conversation. Up to three earlier user questions can be included within the context budget. The browser polls current state and links validated citations to the fixed snapshot.
+The service supports two simultaneous investigations and up to 32 transient jobs and conversations. Inactive records expire after 15 minutes. It aborts chat requests after 30 seconds by default (60 seconds for llama.cpp), with a 90-second outer job deadline. Local providers can use up to three allowlisted JSON tool requests and one final answer. Hosted providers use one approved request. Submit the previous `conversationId` with the original scan ID for a follow-up. Use GET or DELETE on `/conversations/:id` to read metadata or reset a conversation. Up to three earlier user questions can be included within the context budget. The browser polls current state and links validated citations to the fixed snapshot.
 
 ### System evidence and provider checks
+
+The explicit llama.cpp configuration supports loopback /v1/models and /v1/chat/completions, schema-constrained output and buffered SSE. Adapter capabilities indicate configured protocol features. Successful inference is separate from model listing. A local metadata 503 permits one retry within the original deadline. No chat request is retried. The job telemetry object carries provider, model, durationMs, toolCalls, available aggregate usage and a fixed failure code. A failed job may include rule guidance with empty claims.
 
 Local providers can request bounded system inventories, service port declarations and communication evidence. Tool responses omit raw repository strings and use opaque handles and fixed observation types. The model can ask for supporting evidence through existing citation handles but receives no raw source. The dashboard exposes the actual tool activities, evidence and plan review state. Hypotheses and alternatives require citations and are presented separately from observations.
 

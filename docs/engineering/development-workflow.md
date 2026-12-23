@@ -59,6 +59,8 @@ Hosted integration requires `STACKSENTRY_AI_PROVIDER=openai-compatible`, `STACKS
 
 Use **Check provider connection** in Investigate to check the configured model. Ollama uses its local model list. The hosted adapter uses the corresponding model metadata endpoint, which some compatible gateways may not implement. Both checks send only a metadata request. For the placement demo, use the reproducible offline browser workflow. [Architecture agent demonstration](agent-investigation-demo.md)
 
+The Windows launcher requires `-EnableAI` to pass through an explicitly selected provider. For llama.cpp, see [local GGUF setup](agent-investigation-demo.md#local-gguf-inference). Run `node --test tools/evaluate-investigation.test.mjs` for the independent evaluation checks. Opt into the live fixture only on a configured local machine. Keep model-generated assertions separate from deterministic plan guidance.
+
 ## Install and verify
 
 Run these commands from the repository root. In PowerShell, use `pnpm.cmd` if script execution policy blocks the PowerShell shim.

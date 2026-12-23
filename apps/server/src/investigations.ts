@@ -17,6 +17,7 @@ import { ApiError } from "./security.js";
 
 type Body = InvestigationQuestion & {
   scanId: string;
+  comparisonScanId?: string;
   disclosure?: string;
   conversationId?: string;
 };
@@ -25,6 +26,10 @@ type Job = {
   scanId: string;
   conversationId: string;
   state: "running" | "completed" | "failed" | "cancelled";
+  comparisonScanId?: string;
+  model: string;
+  provider: string;
+  durationMs?: number;
   createdAt: number;
   result?: InvestigationResult;
   toolActivity: { name: string; status: string }[];
@@ -35,6 +40,7 @@ type Job = {
 const uuid = { type: "string", pattern: "^[a-f0-9-]{36}$" };
 const properties = {
   scanId: uuid,
+  comparisonScanId: uuid,
   question: { type: "string", minLength: 3, maxLength: 600 },
   category: { type: "string", enum: [...categories] },
   nodeId: { type: "string", minLength: 1, maxLength: 4096 },
@@ -63,6 +69,10 @@ function publicJob({
   conversationId,
   state,
   createdAt,
+  model,
+  provider,
+  durationMs,
+  comparisonScanId,
   result,
   toolActivity,
   error,
@@ -74,6 +84,15 @@ function publicJob({
     conversationId,
     state,
     createdAt,
+    comparisonScanId,
+    telemetry: {
+      model,
+      provider,
+      durationMs,
+      toolCalls: toolActivity.length,
+      usage: result?.usage,
+      failure: error?.code ?? (state === "cancelled" ? "CANCELLED" : undefined),
+    },
     result,
     toolActivity,
     error,
@@ -86,16 +105,40 @@ export function registerInvestigations(
   authorize: (scanId: string) => void,
   scope: (scanId: string) => InvestigationScope,
   contextBytes: number,
+  compare: (
+    before: string,
+    after: string,
+  ) => Record<string, { added: number; removed: number; changed: number }>,
 ): void {
+  function context(input: Body) {
+    const primary = scope(input.scanId);
+    if (!input.comparisonScanId) return primary;
+    return {
+      ...primary,
+      comparison: compare(input.comparisonScanId, input.scanId),
+    };
+  }
   const prefix = "/api/v1/ai";
   const jobs = new Map<string, Job>();
   const conversations = new Map<
     string,
-    { scanId: string; touched: number; questions: string[]; running: boolean }
+    {
+      scanId: string;
+      comparisonScanId?: string;
+      touched: number;
+      questions: string[];
+      running: boolean;
+    }
   >();
   const previews = new Map<
     string,
-    { scanId: string; conversationId?: string; digest: string; expires: number }
+    {
+      scanId: string;
+      comparisonScanId?: string;
+      conversationId?: string;
+      digest: string;
+      expires: number;
+    }
   >();
   let running = 0;
   const active = () => {
@@ -115,6 +158,12 @@ export function registerInvestigations(
             model: provider.model,
             processing: provider.processing,
             mode: provider.mode,
+            capabilities: {
+              tools:
+                provider.tools === true && provider.processing !== "external",
+              streaming: provider.kind === "llama.cpp",
+              metadata: !!provider.checkConnection,
+            },
           },
         ]
       : [];
@@ -128,12 +177,21 @@ export function registerInvestigations(
       if (!conversation.running && conversation.touched < cutoff)
         conversations.delete(id);
   }
-  function getConversation(id: string, scanId?: string) {
+  function getConversation(
+    id: string,
+    scanId?: string,
+    comparisonScanId?: string,
+  ) {
     const conversation = conversations.get(id);
     if (!conversation)
       throw new ApiError(404, "NOT_FOUND", "Conversation was not found.");
     authorize(conversation.scanId);
-    if (scanId && conversation.scanId !== scanId)
+    if (conversation.comparisonScanId) authorize(conversation.comparisonScanId);
+    if (
+      scanId &&
+      (conversation.scanId !== scanId ||
+        conversation.comparisonScanId !== comparisonScanId)
+    )
       throw new ApiError(
         409,
         "CONVERSATION_SCOPE",
@@ -179,6 +237,7 @@ export function registerInvestigations(
     if (!job)
       throw new ApiError(404, "NOT_FOUND", "Investigation was not found.");
     authorize(job.scanId);
+    if (job.comparisonScanId) authorize(job.comparisonScanId);
     return job;
   }
   app.get(prefix + "/providers", () => ({
@@ -216,7 +275,11 @@ export function registerInvestigations(
       const model = active();
       cleanup();
       const conversation = input.conversationId
-        ? getConversation(input.conversationId, input.scanId)
+        ? getConversation(
+            input.conversationId,
+            input.scanId,
+            input.comparisonScanId,
+          )
         : undefined;
       if (model.processing !== "external")
         throw new ApiError(
@@ -225,7 +288,7 @@ export function registerInvestigations(
           "The configured model does not use external processing.",
         );
       const prepared = prepareInvestigation(
-        scope(input.scanId),
+        context(input),
         input,
         new AbortController().signal,
         contextBytes,
@@ -242,6 +305,9 @@ export function registerInvestigations(
       const token = randomBytes(32).toString("hex");
       previews.set(token, {
         scanId: input.scanId,
+        ...(input.comparisonScanId
+          ? { comparisonScanId: input.comparisonScanId }
+          : {}),
         ...(input.conversationId
           ? { conversationId: input.conversationId }
           : {}),
@@ -284,9 +350,16 @@ export function registerInvestigations(
       const abort = new AbortController();
       const conversationId = input.conversationId ?? randomUUID();
       const conversation = input.conversationId
-        ? getConversation(input.conversationId, input.scanId)
+        ? getConversation(
+            input.conversationId,
+            input.scanId,
+            input.comparisonScanId,
+          )
         : {
             scanId: input.scanId,
+            ...(input.comparisonScanId
+              ? { comparisonScanId: input.comparisonScanId }
+              : {}),
             touched: Date.now(),
             questions: [],
             running: false,
@@ -304,7 +377,7 @@ export function registerInvestigations(
           "Conversation capacity reached.",
         );
       const prepared = prepareInvestigation(
-        scope(input.scanId),
+        context(input),
         input,
         abort.signal,
         contextBytes,
@@ -318,6 +391,7 @@ export function registerInvestigations(
         if (
           !preview ||
           preview.scanId !== input.scanId ||
+          preview.comparisonScanId !== input.comparisonScanId ||
           preview.conversationId !== input.conversationId ||
           preview.digest !== digest
         )
@@ -332,8 +406,13 @@ export function registerInvestigations(
       const job: Job = {
         id: randomUUID(),
         scanId: input.scanId,
+        ...(input.comparisonScanId
+          ? { comparisonScanId: input.comparisonScanId }
+          : {}),
         conversationId,
         state: "running",
+        provider: model.kind,
+        model: model.model,
         createdAt: Date.now(),
         abort,
         toolActivity: prepared.toolEvents,
@@ -348,6 +427,7 @@ export function registerInvestigations(
       void investigate(model, prepared, signal, authorization)
         .then((result) => {
           if (job.state === "running") {
+            job.durationMs = Date.now() - job.createdAt;
             job.result = result;
             job.state = "completed";
             conversation.questions.push(input.question.trim());
@@ -357,7 +437,26 @@ export function registerInvestigations(
         })
         .catch((cause: unknown) => {
           if (job.state !== "running") return;
+          job.durationMs = Date.now() - job.createdAt;
           job.state = "failed";
+          if (prepared.plan && !abort.signal.aborted) {
+            job.result = {
+              schemaVersion: 1,
+              scanId: job.scanId,
+              scanStatus: prepared.scanStatus,
+              status: "insufficient-evidence",
+              claims: [],
+              truncated: prepared.wasTruncated(),
+              limitations: [
+                "Model unavailable. Showing only the stored rule guidance.",
+              ],
+              plan: {
+                ...prepared.plan,
+                locations:
+                  prepared.refs.get(prepared.plan.evidence)?.locations ?? [],
+              },
+            };
+          }
           job.error = timeout.aborted
             ? { code: "TIMEOUT", message: "The investigation timed out." }
             : cause instanceof InvestigationError
@@ -386,6 +485,7 @@ export function registerInvestigations(
     ({ params: { id } }) => {
       const job = get(id);
       if (job.state === "running") {
+        job.durationMs = Date.now() - job.createdAt;
         job.state = "cancelled";
         job.abort.abort();
       }

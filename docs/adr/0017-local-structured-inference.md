@@ -1,0 +1,11 @@
+# ADR 0017. Local structured inference and authorized comparison
+
+**Proposed, pending owner approval.** Extends ADRs 0010, 0013 and 0016.
+
+Allow a separately selected llama.cpp adapter at literal loopback /v1/chat/completions. Keep the external HTTPS and credential requirements on hosted processing. A local daemon is trusted by the operator to keep processing on the machine. Never configure a forwarding proxy as local. A hosted adapter with relaxed URL checks would lose that separation.
+
+Constrain local decoding to typed JSON using current citation handles. Buffer bounded SSE through the terminal marker and validate before showing text. This trades token-by-token display for protection from incomplete or fabricated citations. Poll actual job and tool state. Retry local metadata once on 503. Never automatically retry inference or expand hosted disclosure.
+
+Let an operator select a baseline and active scan. Compare only authorized, complete snapshots of one repository. Add a counts-only row to the exact preview and bind both IDs to the preview, job and conversation. Only the active graph supplies navigable entity handles. Model-selected scan IDs would permit unintended reads.
+
+Keep only short-lived operational metadata on jobs. Count tool requests, elapsed milliseconds, available usage and sanitized failure codes. Model names are operator-configured identifiers. Do not put secrets in them. No database migration.

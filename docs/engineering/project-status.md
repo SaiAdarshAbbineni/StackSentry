@@ -35,6 +35,10 @@ SS-001 through SS-004 retain the project owner's supplied statuses. SS-005 estab
 
 The [CI workflow](../../.github/workflows/ci.yml) ran on the intended M9 commit `bd9d3bf`. Hosted Ubuntu passed. Hosted Windows failed one native monitoring test during readiness. [Run 48979906364](https://github.com/SaiAdarshAbbineni/StackSentry/actions/runs/48979906364)
 
+## Production audit
+
+Run [48984921520](https://github.com/SaiAdarshAbbineni/StackSentry/actions/runs/48984921520) at 0719716 passed Ubuntu. Windows stopped on ten storage and scheduler fixture registration failures. The earlier monitor inventory failure was absent. M9 awaits an approved push and fresh hosted verification. M10 has verified local llama.cpp inference but failed the semantic gate on impact, correction and the invented reference. M11 is design only. [Execution record](production-execution.md) · [Remaining milestones](product-completion-roadmap.md)
+
 ## Repository discovery
 
 SS-010 through SS-012 cover the first metadata-only discovery implementation and CLI integration. The CLI reports discovery status, counts, and elapsed time. The engine uses built-in exclusions, bounded traversal, and cooperative cancellation. The project owner accepted the five decisions listed in [ADR 0003](../adr/0003-repository-discovery-boundary.md).

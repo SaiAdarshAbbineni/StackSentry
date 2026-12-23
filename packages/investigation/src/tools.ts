@@ -41,6 +41,10 @@ export interface InvestigationScope {
   scanId: string;
   snapshot: ScanSnapshot;
   graph: ArchitectureGraph | null;
+  comparison?: Record<
+    string,
+    { added: number; removed: number; changed: number }
+  >;
 }
 
 export function invalid(): InvestigationError {

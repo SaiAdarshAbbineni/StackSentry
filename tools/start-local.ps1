@@ -5,7 +5,8 @@ param(
     [string] $DataDirectory = (Join-Path $env:LOCALAPPDATA 'StackSentry'),
     [ValidateRange(1, 65535)]
     [int] $Port = 4318,
-    [switch] $UseExistingBuild
+    [switch] $UseExistingBuild,
+    [switch] $EnableAI
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,16 @@ function Invoke-Checked {
 }
 
 try {
+    if ($EnableAI) {
+        if ($env:STACKSENTRY_AI_PROVIDER -notin @('ollama', 'llama.cpp', 'openai-compatible') -or
+            !$env:STACKSENTRY_AI_ENDPOINT -or !$env:STACKSENTRY_AI_MODEL) {
+            throw 'Set STACKSENTRY_AI_PROVIDER, STACKSENTRY_AI_ENDPOINT and STACKSENTRY_AI_MODEL before using -EnableAI.'
+        }
+        if ($env:STACKSENTRY_AI_PROVIDER -eq 'openai-compatible' -and
+            ($env:STACKSENTRY_AI_EXTERNAL -ne '1' -or !$env:STACKSENTRY_AI_API_KEY)) {
+            throw 'Hosted AI requires STACKSENTRY_AI_EXTERNAL=1 and a private STACKSENTRY_AI_API_KEY.'
+        }
+    }
     $node = (Get-Command node.exe -ErrorAction Stop).Source
     $pnpm = (Get-Command pnpm.cmd -ErrorAction Stop).Source
     $version = (& $node --version).TrimStart('v') -as [version]
@@ -59,8 +70,8 @@ try {
         STACKSENTRY_TOKEN_FILE = $tokenFile
         STACKSENTRY_DATABASE = (Join-Path $private 'history.sqlite')
         STACKSENTRY_PORT = [string] $Port
-        STACKSENTRY_AI_PROVIDER = $null
     }
+    if (!$EnableAI) { $settings.STACKSENTRY_AI_PROVIDER = $null }
     foreach ($key in $settings.Keys) {
         $previousSettings[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
         [Environment]::SetEnvironmentVariable($key, $settings[$key], 'Process')

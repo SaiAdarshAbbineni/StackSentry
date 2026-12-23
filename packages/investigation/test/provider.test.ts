@@ -1,6 +1,37 @@
 import { expect, test, vi } from "vitest";
 import { createHttpProvider } from "../src/provider.js";
 
+test("local streaming requires a complete bounded answer and retries only the transient metadata check", async () => {
+  const frame =
+    'data: {"choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}\n\n';
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ data: [{ id: "fixture" }] }))
+    .mockResolvedValueOnce(new Response(frame + "data: [DONE]\n\n"))
+    .mockResolvedValueOnce(new Response(frame));
+  const options = {
+    kind: "llama.cpp",
+    model: "fixture",
+    endpoint: "http://127.0.0.1:19431/v1/chat/completions",
+  } as const;
+  expect(() =>
+    createHttpProvider({
+      ...options,
+      endpoint: "http://example.com/v1/chat/completions",
+    }),
+  ).toThrow();
+  const model = createHttpProvider(options, request);
+  await expect(model.checkConnection?.(signal())).resolves.toBe("available");
+  await expect(model.complete(input, signal())).resolves.toEqual({
+    text: "{}",
+  });
+  await expect(model.complete(input, signal())).rejects.toMatchObject({
+    code: "PROVIDER",
+  });
+  expect(request).toHaveBeenCalledTimes(4);
+});
+
 const input = { instruction: "Return JSON.", context: "{}" };
 const signal = () => new AbortController().signal;
 
@@ -91,6 +122,34 @@ test("hosted adapter uses authenticated JSON mode with the configured endpoint",
   expect(new Headers(options?.headers).get("Authorization")).toBe(
     "Bearer fixture-only",
   );
+});
+
+test("provider access and rate-limit errors give actionable guidance without upstream text", async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response("private auth reason", { status: 401 }))
+    .mockResolvedValueOnce(
+      new Response("private quota details", { status: 429 }),
+    );
+  const provider = createHttpProvider(
+    {
+      kind: "openai-compatible",
+      endpoint: "https://provider.example/v1/chat/completions",
+      model: "fixture",
+      credential: "fixture-only",
+    },
+    request,
+  );
+  await expect(provider.checkConnection?.(signal())).rejects.toMatchObject({
+    code: "PROVIDER",
+    message:
+      "The provider denied access. Check the server-side credential and model permissions.",
+  });
+  await expect(provider.complete(input, signal())).rejects.toMatchObject({
+    code: "PROVIDER",
+    message:
+      "The provider rate or quota limit was reached. Check provider limits before retrying.",
+  });
 });
 
 test("configuration rejects endpoint aliases, redirects via config, and missing credentials", () => {

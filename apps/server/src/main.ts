@@ -26,12 +26,14 @@ async function main(): Promise<void> {
   if (
     providerKind &&
     providerKind !== "ollama" &&
+    providerKind !== "llama.cpp" &&
     providerKind !== "openai-compatible"
   )
     throw new Error("Invalid investigation provider.");
   const credential = process.env.STACKSENTRY_AI_API_KEY;
   const investigationProvider =
     providerKind === "ollama" ||
+    providerKind === "llama.cpp" ||
     (providerKind === "openai-compatible" &&
       process.env.STACKSENTRY_AI_EXTERNAL === "1")
       ? createHttpProvider({

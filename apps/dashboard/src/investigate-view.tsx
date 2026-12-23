@@ -1,10 +1,11 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { boolean, list, object, string } from "./api.js";
+import { boolean, list, object, string, number } from "./api.js";
 import type { Api } from "./api.js";
 
 export interface InvestigationFocus {
+  comparisonScanId?: string;
   nodeId?: string;
   findingId?: string;
   systemFindingId?: string;
@@ -35,6 +36,10 @@ function job(value: unknown) {
   return {
     id: string(data.id),
     conversationId: string(data.conversationId),
+    duration:
+      data.telemetry && object(data.telemetry).durationMs !== undefined
+        ? number(object(data.telemetry).durationMs)
+        : undefined,
     state: string(data.state),
     activity:
       data.toolActivity === undefined
@@ -118,6 +123,9 @@ export function InvestigateView({
         list(object(value).providers, (item) => {
           const provider = object(item);
           return {
+            kind: string(provider.kind),
+            tools: boolean(object(provider.capabilities).tools),
+            streaming: boolean(object(provider.capabilities).streaming),
             model: string(provider.model),
             processing: string(provider.processing),
           };
@@ -129,6 +137,7 @@ export function InvestigateView({
     scanId,
     question,
     category,
+    comparisonScanId: focus?.comparisonScanId,
     nodeId: focus?.nodeId,
     findingId: focus?.findingId,
     systemFindingId: focus?.systemFindingId,
@@ -211,6 +220,11 @@ export function InvestigateView({
     <section className="panel">
       <h2>Investigate this scan</h2>
       <p className="muted">
+        {focus?.comparisonScanId && (
+          <>
+            Baseline <code>{focus.comparisonScanId}</code> to{" "}
+          </>
+        )}
         Snapshot <code>{scanId}</code>
       </p>
       {conversationId && (
@@ -237,12 +251,16 @@ export function InvestigateView({
       {provider && (
         <>
           <p className="muted">
-            {provider.model} ·{" "}
-            {provider.processing === "external"
-              ? "External processing"
-              : provider.processing === "mock"
-                ? "Mock provider (test fixture)"
-                : "Local processing"}
+            {provider.processing === "mock"
+              ? "Mock provider (test fixture)"
+              : provider.kind === "ollama"
+                ? "Live · Ollama (local)"
+                : provider.kind === "llama.cpp"
+                  ? "Live · llama.cpp (local)"
+                  : "Live · OpenAI-compatible (external)"}{" "}
+            · Model <code>{provider.model}</code>
+            {provider.tools ? " · Read-only tools" : " · Single request"}
+            {provider.streaming && " · Buffered stream"}
           </p>
           <div className="toolbar">
             <button disabled={check.isPending} onClick={() => check.mutate()}>
@@ -261,6 +279,9 @@ export function InvestigateView({
                   } as Record<string, string>
                 )[check.data] ?? "Provider check complete"}
               </span>
+            )}
+            {!check.isPending && !check.data && !check.error && (
+              <span>Connection unchecked</span>
             )}
             {check.error && <p role="alert">{check.error.message}</p>}
           </div>
@@ -393,12 +414,26 @@ export function InvestigateView({
             </p>
           ),
       )}
-      {status.data?.error && <p role="alert">{status.data.error}</p>}
+      {status.data?.duration !== undefined && (
+        <p className="muted">
+          Investigation took {status.data.duration} ms ·{" "}
+          {status.data.activity.length} tool requests
+        </p>
+      )}
+      {status.data?.error && (
+        <p role="alert">
+          {status.data.error} Open Architecture or Diagnostics to review stored
+          evidence offline.
+        </p>
+      )}
       {result && (
         <>
           {result.plan && (
             <section className="finding">
               <h3>Proposed correction</h3>
+              <p className="muted">
+                Plan based on the static finding and its evidence.
+              </p>
               <p>
                 <span className="badge warning">
                   {result.plan.risk} risk · Owner review required
@@ -430,11 +465,13 @@ export function InvestigateView({
             <p>Model tool requests: {result.tools.join(", ")}</p>
           )}
           <h3>
-            {result.status === "answered"
-              ? "Model interpretation"
-              : result.status === "unsupported"
-                ? "Unsupported question"
-                : "Insufficient evidence"}
+            {status.data?.state === "failed"
+              ? "Static guidance only"
+              : result.status === "answered"
+                ? "Model interpretation"
+                : result.status === "unsupported"
+                  ? "Unsupported question"
+                  : "Insufficient evidence"}
           </h3>
           {result.truncated && (
             <p className="notice">

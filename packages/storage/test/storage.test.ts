@@ -3,6 +3,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -39,7 +40,9 @@ const snapshot: ScanSnapshot = {
 };
 
 beforeEach(() => {
-  root = mkdtempSync(join(realpathSync(tmpdir()), "stacksentry-storage-"));
+  root = mkdtempSync(
+    join(realpathSync.native(tmpdir()), "stacksentry-storage-"),
+  );
   database = join(root, "data", "store.sqlite");
   source = join(root, "source");
   mkdirSync(source);
@@ -48,6 +51,19 @@ beforeEach(() => {
 afterEach(() => {
   for (const store of opened.splice(0)) store.close();
   rmSync(root, { recursive: true, force: true });
+});
+
+test("registration rejects a linked parent even when its child is a regular directory", () => {
+  const alias = join(root, "alias");
+  mkdirSync(join(source, "nested"));
+  symlinkSync(source, alias, process.platform === "win32" ? "junction" : "dir");
+  const store = open();
+  expect(() => store.registerRepository(join(alias, "nested"))).toThrow(
+    "alias",
+  );
+  expect(store.registerRepository(join(source, "nested")).root).toBe(
+    join(source, "nested"),
+  );
 });
 
 test("initializes and reopens a migrated database with an atomic versioned snapshot", () => {

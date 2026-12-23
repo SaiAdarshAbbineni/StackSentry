@@ -264,6 +264,20 @@ export function Changes({
         <p role="alert">{(diff.error ?? history.error)?.message}</p>
       )}
       {diff.data?.reason && <p className="notice">{diff.data.reason}</p>}
+      {diff.data?.status === "complete" && before !== after && (
+        <button
+          onClick={() =>
+            investigate(after, {
+              comparisonScanId: before,
+              category: "overview",
+              question:
+                "Explain the change counts from the selected baseline to the active snapshot. Identify uncertainty.",
+            })
+          }
+        >
+          Investigate both snapshots
+        </button>
+      )}
       {diff.data?.groups
         .filter((group) => group.counts.some(Boolean))
         .map((group) => (

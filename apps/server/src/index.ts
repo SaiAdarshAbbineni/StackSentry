@@ -284,6 +284,33 @@ export function createLocalApi({
       };
     },
     investigationContextBytes,
+    (before, after) => {
+      authorizeInvestigation(before);
+      authorizeInvestigation(after);
+      if (
+        before === after ||
+        storedScan(before).repositoryId !== storedScan(after).repositoryId
+      )
+        throw new ApiError(
+          409,
+          "COMPARISON_SCOPE",
+          "Choose distinct snapshots from one repository.",
+        );
+      const diff = compareSnapshots(
+        storage.getSnapshot(before),
+        storage.getSnapshot(after),
+        0,
+        1,
+      );
+      if (diff.status !== "complete")
+        throw new ApiError(409, "INCOMPLETE_COMPARISON", diff.reason);
+      return Object.fromEntries(
+        Object.entries(diff.groups).map(([name, group]) => [
+          name,
+          group.counts,
+        ]),
+      );
+    },
   );
 
   app.get(`${api}/health`, () => ({
