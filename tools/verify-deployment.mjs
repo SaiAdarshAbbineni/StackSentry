@@ -1,3 +1,6 @@
+import { candidate } from "../apps/server/dist/patch.js";
+import { projectScan } from "../packages/jobs/dist/projection.js";
+import { runtimeScenario } from "./runtime-scenario.mjs";
 import assert from "node:assert/strict";
 import { createMockProvider } from "../packages/investigation/dist/index.js";
 import { randomBytes } from "node:crypto";
@@ -144,10 +147,36 @@ try {
       const matches = report.system.findings.filter(
         (item) => item.ruleId === ruleId,
       );
+      if (name === "literal-mismatch")
+        assert.deepEqual(matches[0]?.portFacts, {
+          publishedHost: 5000,
+          containerTarget: 8000,
+          applicationListener: 8080,
+        });
+      if (name === "target-only-mismatch")
+        assert.deepEqual(matches[0]?.portFacts, {
+          containerTarget: 8000,
+          applicationListener: 8080,
+        });
+      for (const match of matches)
+        if (
+          ruleId === "deployment-origin-mismatch" ||
+          ruleId === "deployment-service-hostname-mismatch"
+        )
+          assert.equal(
+            match.clientScope,
+            options.context === "container"
+              ? "internal-service-hostname"
+              : "external-client-origin",
+          );
       const references = new Set(
         [...report.evidence, ...report.system.sources].map(({ id }) => id),
       );
       for (const match of matches) {
+        if (ruleId !== targetPort)
+          assert.throws(() => candidate(projectScan(report), match.id), {
+            status: 409,
+          });
         if (
           match.certainty === "advisory" &&
           match.evidence.length >= 3 &&
@@ -295,6 +324,66 @@ try {
   const match = invalid.findings.find(({ ruleId }) => ruleId === targetPort);
   assert(match);
   const headers = { host: "127.0.0.1:0", authorization: "Bearer " + token };
+  const base = "/api/v1/runtime/" + broken + "/sessions";
+  const initial = JSON.stringify(storage.getSnapshot(broken));
+  const runtime = (url, method = "GET", payload) =>
+    api.inject({ url, method, headers, payload });
+  const scenario = runtimeScenario();
+  const config = {
+    ...scenario.session,
+    consent: true,
+    scanId: broken,
+    repositoryId: registration.id,
+  };
+  assert.equal(
+    (await api.inject({ url: base, headers: { host: headers.host } }))
+      .statusCode,
+    401,
+  );
+  assert.equal(
+    (await runtime(base, "POST", { ...config, repositoryId: "other" }))
+      .statusCode,
+    403,
+  );
+  assert.equal(
+    (await runtime(base, "POST", { ...config, consent: false })).statusCode,
+    400,
+  );
+  const created = await runtime(base, "POST", config);
+  assert.equal(created.statusCode, 201, created.body);
+  const path = base + "/" + created.json().id;
+  assert.equal((await runtime(path.replace(broken, original))).statusCode, 404);
+  assert.equal((await runtime(base + "/unknown")).statusCode, 404);
+  const batch = { ...scenario.batch, consent: true };
+  const bad = structuredClone(batch);
+  bad.events[0].headers = { authorization: "CANARY_RUNTIME_93" };
+  const rejected = await runtime(path + "/batches", "POST", bad);
+  assert.equal(rejected.statusCode, 400);
+  assert(!rejected.body.includes("CANARY_RUNTIME_93"));
+  assert.equal((await runtime(path)).json().events, 0);
+  for (let attempt = 0; attempt < 2; attempt++)
+    assert.equal(
+      (await runtime(path + "/batches", "POST", batch)).json().revision,
+      1,
+    );
+  assert.equal((await runtime(path + "/observations?limit=2")).json().next, 2);
+  assert.equal((await runtime(path + "/graph?limit=101")).statusCode, 400);
+  assert.equal((await runtime(path + "/coverage")).json().items[0].dropped, 1);
+  assert.equal((await runtime(path + "/evidence/call0")).json().status, 503);
+  assert.equal((await runtime(path + "/evidence/invalid")).statusCode, 404);
+  assert.equal(
+    (await runtime(path + "/comparison")).json().items[0].state,
+    "correlated",
+  );
+  assert.equal((await runtime(path + "/findings")).json().total, 5);
+  assert.equal(
+    (await runtime(path + "/investigate", "POST", { question: "What failed?" }))
+      .statusCode,
+    403,
+  );
+  assert.equal((await runtime(path, "DELETE")).statusCode, 204);
+  assert.equal((await runtime(path)).statusCode, 404);
+  assert.equal(JSON.stringify(storage.getSnapshot(broken)), initial);
   const accepted = await api.inject({
     method: "POST",
     url: "/api/v1/ai/investigations",

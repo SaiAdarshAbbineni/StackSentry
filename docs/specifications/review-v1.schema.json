@@ -1,0 +1,238 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "coverage",
+    "threshold",
+    "violations",
+    "findings",
+    "impacts",
+    "changes"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "coverage": {
+      "enum": ["partial", "completed"]
+    },
+    "threshold": {
+      "enum": ["error", "warning", "info"]
+    },
+    "violations": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "rule",
+          "severity",
+          "certainty",
+          "locations",
+          "proof",
+          "guidance",
+          "state",
+          "side"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": ["error", "warning", "info"]
+          },
+          "certainty": {
+            "enum": ["supported", "advisory", "observed"]
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["file", "line", "column"],
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "column": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "proof": {
+            "type": "string"
+          },
+          "guidance": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "observed",
+              "introduced",
+              "unknown",
+              "resolved",
+              "existing",
+              "changed-evidence"
+            ]
+          },
+          "side": {
+            "enum": ["base", "head"]
+          }
+        }
+      }
+    },
+    "impacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "side",
+          "changed",
+          "direct",
+          "paths",
+          "affected",
+          "limited"
+        ],
+        "properties": {
+          "side": {
+            "enum": ["base", "head"]
+          },
+          "changed": {
+            "type": "string"
+          },
+          "direct": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "affected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limited": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "changes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uncertain", "truncated", "added", "removed"],
+      "properties": {
+        "uncertain": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "line", "kind", "ref"],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "kind": {
+                "type": "string"
+              },
+              "ref": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "line", "kind", "ref"],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "kind": {
+                "type": "string"
+              },
+              "ref": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "branch", "commit", "shallow"],
+      "properties": {
+        "repository": {
+          "type": "string"
+        },
+        "branch": {
+          "type": ["string", "null"]
+        },
+        "commit": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "shallow": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

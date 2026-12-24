@@ -54,6 +54,56 @@ export function registerSystemView(
       );
     return { snapshot, system };
   }
+  app.get<{
+    Params: Params;
+    Querystring: Paging & { kind?: string; search?: string };
+  }>(
+    prefix + "/advanced",
+    {
+      schema: query({
+        ...paging,
+        kind: {
+          type: "string",
+          enum: [
+            "module",
+            "symbol",
+            "client",
+            "endpoint",
+            "adapter",
+            "database",
+            "configuration",
+            "policy",
+            "metric",
+          ],
+        },
+        search: { type: "string", maxLength: 120 },
+      }),
+    },
+    ({ params, query }) => {
+      const { system } = read(params.id);
+      const advanced = system.advanced;
+      if (!advanced)
+        throw new ApiError(
+          404,
+          "ADVANCED_UNAVAILABLE",
+          "Run a fresh scan for advanced observations.",
+        );
+      const term = query.search?.toLowerCase();
+      const rows = advanced.rows.filter(
+        (r) =>
+          (!query.kind || r.kind === query.kind) &&
+          (!term ||
+            [r.label, r.target, r.file].some((s) =>
+              s.toLowerCase().includes(term),
+            )),
+      );
+      return {
+        schemaVersion: 1,
+        partial: advanced.partial || system.status !== "completed",
+        ...page(rows, query.offset, query.limit),
+      };
+    },
+  );
   app.get<{ Params: Params; Querystring: Paging & { parent?: string } }>(
     prefix,
     {
@@ -128,13 +178,47 @@ export function registerSystemView(
       };
     },
   );
-  app.get<{ Params: Params; Querystring: Paging }>(
+  app.get<{
+    Params: Params;
+    Querystring: Paging & {
+      term?: string;
+      level?: string;
+      confidence?: string;
+      category?: string;
+    };
+  }>(
     prefix + "/findings",
     {
-      schema: query(paging),
+      schema: query({
+        ...paging,
+        term: { type: "string", maxLength: 100 },
+        level: id,
+        confidence: id,
+        category: id,
+      }),
     },
-    ({ params, query }) =>
-      page(read(params.id).system.findings, query.offset, query.limit),
+    ({ params, query }) => {
+      const { system } = read(params.id);
+      const entities = new Map(system.entities.map((e) => [e.id, e.label]));
+      const matches = system.findings.filter(
+        (f) =>
+          (!query.category || f.ruleId.startsWith(query.category)) &&
+          (!query.level || query.level === f.severity) &&
+          (!query.confidence || query.confidence === f.certainty) &&
+          (!query.term ||
+            [f.title, f.ruleId, ...f.entities.map((k) => entities.get(k))]
+              .join(" ")
+              .toLowerCase()
+              .includes(query.term.toLowerCase())),
+      );
+      return {
+        ...page(matches, query.offset, query.limit),
+        partial: system.status !== "completed" || !!system.advanced?.partial,
+        counts: ["error", "warning", "info"].map(
+          (k) => matches.filter((f) => f.severity === k).length,
+        ),
+      };
+    },
   );
   app.get<{ Params: Params; Querystring: { file?: string } }>(
     prefix + "/infrastructure",

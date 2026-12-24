@@ -13,6 +13,7 @@ export function projectScan(
   ]);
   return {
     schemaVersion: 1,
+    ...(report.fingerprints ? { fingerprints: report.fingerprints } : {}),
     ...(report.system ? { system: report.system } : {}),
     report: {
       status: report.status,

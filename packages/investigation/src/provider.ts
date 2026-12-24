@@ -7,6 +7,11 @@ export interface ProviderInput {
 }
 
 export interface ProviderOutput {
+  timings?: {
+    firstContentMs?: number;
+    promptMs?: number;
+    generationMs?: number;
+  };
   text: string;
   usage?: { input: number; output: number };
 }
@@ -124,6 +129,8 @@ function endpointFrom(options: HttpProviderOptions): URL {
 async function readResponse(
   response: Response,
   streaming = false,
+  started = performance.now(),
+  timings: NonNullable<ProviderOutput["timings"]> = {},
 ): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) throw providerFailure();
@@ -137,13 +144,19 @@ async function readResponse(
       if (resultChunk?.done === true) {
         result += decoder.decode();
         if (!streaming) return JSON.parse(result) as unknown;
-        return decodeStream(result);
+        return decodeStream(result, timings);
       }
       const value = resultChunk?.value;
       if (!(value instanceof Uint8Array)) throw providerFailure();
       bytes += value.byteLength;
       if (bytes > 64 * 1024) throw providerFailure();
       result += decoder.decode(value, { stream: true });
+      if (
+        streaming &&
+        timings.firstContentMs === undefined &&
+        /"content"\s*:\s*"[^"]/u.test(result)
+      )
+        timings.firstContentMs = performance.now() - started;
     }
   } finally {
     void reader.cancel().catch(() => undefined);
@@ -153,7 +166,10 @@ async function readResponse(
 
 // Buffer bounded SSE frames until a stop marker. No unvalidated text is
 // forwarded to a client or to another tool.
-function decodeStream(data: string) {
+function decodeStream(
+  data: string,
+  timings: NonNullable<ProviderOutput["timings"]>,
+) {
   let content = "";
   let stopped = false;
   let usage: unknown;
@@ -170,6 +186,13 @@ function decodeStream(data: string) {
     }
     const frame = record(JSON.parse(payload) as unknown);
     if (!Array.isArray(frame?.choices)) throw providerFailure();
+    const stats = record(frame.timings);
+    for (const [key, n] of [
+      ["promptMs", stats?.prompt_ms],
+      ["generationMs", stats?.predicted_ms],
+    ] as const)
+      if (typeof n === "number" && Number.isFinite(n) && n >= 0)
+        timings[key] = n;
     if (frame.usage) usage = frame.usage;
     if (!frame.choices.length) continue;
     const choice = record((frame.choices as unknown[])[0]);
@@ -198,12 +221,149 @@ function tokens(input: unknown, output: unknown): ProviderOutput["usage"] {
 
 // Constrain local decoding to the current evidence handles. The common
 // validator still checks every response and resolves all tool arguments.
+function responseParts(data: Record<string, unknown> | undefined) {
+  if (
+    Array.isArray(data?.rows) &&
+    typeof data.question === "string" &&
+    (data.rows as unknown[]).some(
+      (row) => record(row)?.kind === "session-aggregate",
+    )
+  ) {
+    if (/\b(rate|percentage)\b/iu.test(data.question))
+      return ["metrics", "limitation"];
+    if (/\brelationship\b/iu.test(data.question))
+      return ["relationship", "limitation"];
+  }
+  if (
+    Array.isArray(data?.rows) &&
+    (data.rows as unknown[]).some(
+      (row) =>
+        record(row)?.kind === "session-aggregate" &&
+        record(row)?.failureSummary,
+    ) &&
+    typeof data.question === "string" &&
+    /fail|error/iu.test(data.question) &&
+    !/percentage|rate/iu.test(data.question)
+  )
+    return ["observation", "limitation"];
+  if (!data?.toolEvents) return [];
+  const question = typeof data.question === "string" ? data.question : "";
+  if (
+    data.intent === "correction" &&
+    /\brisks?\b/iu.test(question) &&
+    /\bvalidat\w*/iu.test(question)
+  )
+    return ["recommendation", "impact", "validation"];
+  if (data.intent === "hypothesis" && /\balternative\b/iu.test(question))
+    return /\bcite\b/iu.test(question)
+      ? ["observation", "hypothesis", "alternative"]
+      : ["hypothesis", "alternative"];
+  return [];
+}
+
+function normalizeParts(
+  text: string,
+  parts: string[],
+  data: Record<string, unknown> | undefined,
+) {
+  const answer = record(JSON.parse(text) as unknown);
+  if (answer?.status !== "answered") return text;
+  if (
+    Object.keys(answer).some((key) => key !== "status" && !parts.includes(key))
+  )
+    throw providerFailure();
+  return JSON.stringify({
+    status: "answered",
+    claims: parts.map((kind) => {
+      const part = record(answer[kind]);
+      if (!part || Object.hasOwn(part, "kind")) throw providerFailure();
+      if (kind === "metrics" || kind === "relationship") {
+        const { text, citations, requests, errors, percent, state, from, to } =
+          part;
+        if (
+          typeof text !== "string" ||
+          !text.trim() ||
+          !Array.isArray(citations) ||
+          citations.length !== 1 ||
+          !Array.isArray(data?.rows)
+        )
+          throw providerFailure();
+        const row = (data.rows as unknown[])
+          .map(record)
+          .find((r) => r?.handle === citations[0]);
+        if (
+          !row ||
+          row.kind !== "session-aggregate" ||
+          typeof requests !== "number" ||
+          requests !== row.requests
+        )
+          throw providerFailure();
+        let summary: string;
+        if (kind === "metrics") {
+          if (
+            typeof errors !== "number" ||
+            errors !== row.errors ||
+            typeof percent !== "number" ||
+            percent !== row.errorPercent
+          )
+            throw providerFailure();
+          summary =
+            errors +
+            " errors in " +
+            requests +
+            " requests (" +
+            percent +
+            "%). ";
+        } else {
+          if (
+            typeof from !== "number" ||
+            typeof to !== "number" ||
+            typeof state !== "string" ||
+            from !== row.from ||
+            to !== row.to ||
+            state !== row.state
+          )
+            throw providerFailure();
+          summary =
+            "Pair " +
+            from +
+            " to " +
+            to +
+            " is " +
+            state +
+            " with " +
+            requests +
+            " observed requests. ";
+        }
+        return { kind: "interpretation", text: summary + text, citations };
+      }
+      if (kind === "observation" && parts.includes("limitation")) {
+        const { httpStatus, ...claim } = part;
+        if (
+          typeof httpStatus !== "string" ||
+          !/^[1-5][0-9]{2}$/u.test(httpStatus) ||
+          typeof claim.text !== "string" ||
+          !claim.text.trim()
+        )
+          throw providerFailure();
+        return {
+          ...claim,
+          kind,
+          text: "HTTP " + httpStatus + ". " + claim.text,
+        };
+      }
+      return { ...part, kind };
+    }),
+  });
+}
+
 function localSchema(context: string) {
   const data = record(JSON.parse(context) as unknown);
   const rows = Array.isArray(data?.rows) ? (data.rows as unknown[]) : [];
   const handles = rows
     .map((row) => record(row)?.handle)
     .filter((value) => typeof value === "string");
+  const concise = data?.intent === "configuration";
   const answer = {
     type: "object",
     additionalProperties: false,
@@ -213,23 +373,28 @@ function localSchema(context: string) {
       claims: {
         type: "array",
         minItems: 1,
-        maxItems: 3,
+        maxItems: concise ? 1 : 3,
         items: {
           type: "object",
           additionalProperties: false,
           required: ["kind", "text", "citations"],
           properties: {
             kind: {
-              enum: [
-                "summary",
-                "observation",
-                "hypothesis",
-                "alternative",
-                "limitation",
-                "recommendation",
-                "validation",
-                "impact",
-              ],
+              enum:
+                data?.intent === "correction"
+                  ? ["recommendation", "impact", "validation", "limitation"]
+                  : data?.intent === "hypothesis"
+                    ? ["hypothesis", "alternative", "limitation"]
+                    : [
+                        "summary",
+                        "observation",
+                        "hypothesis",
+                        "alternative",
+                        "limitation",
+                        "recommendation",
+                        "validation",
+                        "impact",
+                      ],
             },
             text: { type: "string", maxLength: 350 },
             citations: {
@@ -252,8 +417,81 @@ function localSchema(context: string) {
       claims: { type: "array", maxItems: 0, items: { type: "string" } },
     },
   };
+  const parts = responseParts(data);
+  if (parts.length) {
+    const { text, citations } = answer.properties.claims.items.properties;
+    const fields = Object.fromEntries(
+      parts.map((part) => [
+        part,
+        {
+          type: "object",
+          additionalProperties: false,
+          ...(part === "metrics" || part === "relationship"
+            ? {
+                properties: {
+                  requests: { type: "integer" },
+                  ...(part === "metrics"
+                    ? {
+                        errors: { type: "integer" },
+                        percent: { type: "number" },
+                      }
+                    : {
+                        from: { type: "integer" },
+                        to: { type: "integer" },
+                        state: {
+                          enum: [
+                            "correlated",
+                            "ambiguous",
+                            "runtime-only",
+                            "unobserved",
+                          ],
+                        },
+                      }),
+                  text,
+                  citations: { ...citations, maxItems: 1 },
+                },
+                required: [
+                  "requests",
+                  ...(part === "metrics"
+                    ? ["errors", "percent"]
+                    : ["from", "to", "state"]),
+                  "text",
+                  "citations",
+                ],
+              }
+            : part === "observation" && parts.includes("limitation")
+              ? {
+                  properties: {
+                    httpStatus: { type: "string", pattern: "^[1-5][0-9]{2}$" },
+                    text,
+                    citations,
+                  },
+                  required: ["httpStatus", "text", "citations"],
+                }
+              : {
+                  properties: { text, citations },
+                  required: ["text", "citations"],
+                }),
+        },
+      ]),
+    );
+    return {
+      oneOf: [
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["status", ...parts],
+          properties: { status: { const: "answered" }, ...fields },
+        },
+        declined,
+      ],
+    };
+  }
   const final = { oneOf: [answer, declined] };
-  if (Array.isArray(data?.toolEvents) && data.toolEvents.length >= 3)
+  if (
+    rows.some((row) => record(row)?.kind === "session-aggregate") ||
+    (Array.isArray(data?.toolEvents) && data.toolEvents.length >= 1)
+  )
     return final;
   const tool = {
     type: "object",
@@ -280,39 +518,6 @@ function localSchema(context: string) {
       },
     },
   };
-  const question = typeof data?.question === "string" ? data.question : "";
-  const requested =
-    /\bUse (get_system_architecture|get_communication_relationships|get_service_configuration) before answering\./u.exec(
-      question,
-    );
-  if (requested && !data?.toolEvents)
-    return {
-      type: "object",
-      properties: {
-        tool: {
-          type: "object",
-          properties: {
-            name: {
-              enum: [
-                "get_system_architecture",
-                "get_communication_relationships",
-                "get_service_configuration",
-              ],
-            },
-            arguments: {
-              type: "object",
-              properties: {},
-              additionalProperties: false,
-            },
-          },
-          required: ["name", "arguments"],
-          additionalProperties: false,
-        },
-      },
-      required: ["tool"],
-      additionalProperties: false,
-    };
-  if (requested) return final;
   return { oneOf: [answer, declined, tool] };
 }
 
@@ -424,13 +629,43 @@ export function createHttpProvider(
     async complete(input, signal) {
       const timer = AbortSignal.timeout(timeout);
       const combined = AbortSignal.any([timer, signal]);
+      const data = llama
+        ? record(JSON.parse(input.context) as unknown)
+        : undefined;
+      const parts = responseParts(data);
+      const runtime =
+        Array.isArray(data?.rows) &&
+        (data.rows as unknown[]).some(
+          (row) => record(row)?.kind === "session-aggregate",
+        );
       const messages = [
         {
           role: "system",
-          content: llama
+          content: runtime
             ? input.instruction +
-              " Answer the current question directly using the rows. When there is relevant partial evidence, answer with a cited limitation and the available facts. Use review-guidance for proposed actions only. State uncertainty for unverifiable claims. Describe the declared direction of communication using entity handles. An advisory supports a possible cause even when runtime certainty is unavailable. Give concise, specific observations. When asked about port mappings, report the numeric published and target ports from the service-configuration row before reasoning about them. Distinguish effects on clients from the cause of a static mismatch. For a correction, start with a concrete recommendation from review-guidance, then give a risk and a validation step. When answering about files, cite the finding so the dashboard can show its locations. Never invent paths or runtime outcomes."
-            : input.instruction,
+              " All rows belong to one observation session. Each row describes a directed instance pair. The errors field counts sampled HTTP failures. sampleStatus is one cited response code. Incomplete coverage limits generalization but does not erase the sample. Report exact counts and the representative HTTP status for failure questions. Label limitations." +
+              (parts.length
+                ? parts[0] === "metrics" || parts[0] === "relationship"
+                  ? " Return status answered, " +
+                    parts[0] +
+                    " and limitation objects. Both include short text and citations. Copy requests and " +
+                    (parts[0] === "metrics"
+                      ? "errors and percent (errorPercent)"
+                      : "from, to and state") +
+                    " as fields of " +
+                    parts[0] +
+                    " from one relevant cited row."
+                  : " For answered responses use observation and limitation fields instead of claims, each with text and citations. The observation also requires httpStatus as a three-digit string copied from the cited sampleStatus."
+                : "")
+            : llama
+              ? input.instruction +
+                " Answer the current question directly using the rows. When there is relevant partial evidence, answer with a cited limitation and the available facts. Use review-guidance for proposed actions only. State uncertainty for unverifiable claims. Describe the declared direction of communication using entity handles. An advisory supports a possible cause even when runtime certainty is unavailable. Give concise, specific observations. When asked about port mappings, report the numeric published and target ports from the service-configuration row before reasoning about them. Distinguish effects on clients from the cause of a static mismatch. For a correction, start with a concrete recommendation from review-guidance, then give a risk and a validation step. When answering about files, cite the finding so the dashboard can show its locations. Never invent paths or runtime outcomes." +
+                (parts.length
+                  ? " For an answered response replace claims with these required fields, each containing text and citations: " +
+                    parts.join(", ") +
+                    ". In an observation report the cited configuration values with their exact numbers and roles. Use impact for risks and validation for verification steps."
+                  : "")
+              : input.instruction,
         },
         { role: "user", content: input.context },
       ];
@@ -474,6 +709,8 @@ export function createHttpProvider(
                 response_format: { type: "json_object" },
                 max_completion_tokens: maxOutput,
               };
+        const started = performance.now();
+        const timings: NonNullable<ProviderOutput["timings"]> = {};
         const response = await request(endpoint, {
           method: "POST",
           headers,
@@ -485,7 +722,9 @@ export function createHttpProvider(
           void response.body?.cancel().catch(() => undefined);
           throw providerStatus(response.status, false);
         }
-        const decoded = record(await readResponse(response, llama));
+        const decoded = record(
+          await readResponse(response, llama, started, timings),
+        );
         let message: Record<string, unknown> | undefined;
         let usage: ProviderOutput["usage"];
         if (
@@ -508,7 +747,13 @@ export function createHttpProvider(
           Buffer.byteLength(message.content) > 16 * 1024
         )
           throw providerFailure();
-        return { text: message.content, ...(usage ? { usage } : {}) };
+        return {
+          text: parts.length
+            ? normalizeParts(message.content, parts, data)
+            : message.content,
+          ...(llama && timings.promptMs !== undefined ? { timings } : {}),
+          ...(usage ? { usage } : {}),
+        };
       } catch (error) {
         if (signal.aborted)
           throw new InvestigationError("CANCELLED", "Investigation cancelled.");

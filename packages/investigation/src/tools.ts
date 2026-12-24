@@ -38,6 +38,22 @@ export const categories = [
 export type QuestionCategory = (typeof categories)[number];
 
 export interface InvestigationScope {
+  runtime?: {
+    synthetic: boolean;
+    rows: {
+      eventId: string | null;
+      sampleStatus: number | null;
+      incomplete: boolean;
+      from: number;
+      to: number;
+      state: string;
+      requests: number;
+      errors: number;
+      medianMs: number | null;
+      p95Ms: number | null;
+      rules: string[];
+    }[];
+  };
   scanId: string;
   snapshot: ScanSnapshot;
   graph: ArchitectureGraph | null;

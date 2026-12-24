@@ -44,6 +44,7 @@ type SnapshotItem = Record<string, unknown> & { id: string };
 export interface ScanSnapshot {
   schemaVersion: 1;
   system?: unknown;
+  fingerprints?: unknown;
   report: Record<string, unknown> & {
     status: "completed" | "partial" | "failed" | "cancelled";
   };

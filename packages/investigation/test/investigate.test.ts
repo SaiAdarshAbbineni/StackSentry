@@ -512,3 +512,264 @@ test.each([
     prepareInvestigation(scope, { ...request, question }, signal()),
   ).toThrow();
 });
+
+test("unknown evidence in a question abstains before requesting inference", async () => {
+  const complete = vi
+    .fn<InvestigationProvider["complete"]>()
+    .mockResolvedValue({ text: response("R1") });
+  const prepared = prepareInvestigation(
+    scope,
+    { ...request, question: "Is R312 from the other scan applicable?" },
+    signal(),
+  );
+  expect(
+    (await investigate(createMockProvider(complete), prepared, signal()))
+      .status,
+  ).toBe("insufficient-evidence");
+  expect(complete).not.toHaveBeenCalled();
+});
+
+test.each(["The connection relies on R75.", "N949 calls N1."])(
+  "rejects fabricated inline references despite a valid citation %s",
+  async (text) => {
+    const prepared = prepareInvestigation(scope, request, signal());
+    await expect(
+      investigate(
+        createMockProvider(() =>
+          Promise.resolve({
+            text: response("R1").replace(
+              "A static import was identified.",
+              text,
+            ),
+          }),
+        ),
+        prepared,
+        signal(),
+      ),
+    ).rejects.toMatchObject({ code: "RESPONSE" });
+  },
+);
+
+test("worker gateway keeps host binding separate from the reviewed TCP destination", async () => {
+  const prepared = prepareInvestigation(
+    {
+      ...scope,
+      snapshot: {
+        ...snapshot,
+        system: {
+          schemaVersion: 1,
+          status: "completed",
+          entities: [],
+          relationships: [],
+          sources: [{ id: "gateway", file: "stack.yml", line: 7, column: 2 }],
+          findings: [
+            {
+              id: "gateway-port",
+              ruleId: "compose-application-target-port-mismatch",
+              certainty: "advisory",
+              entities: [],
+              evidence: ["gateway"],
+              portFacts: {
+                publishedHost: 4321,
+                containerTarget: 8123,
+                applicationListener: 8899,
+              },
+            },
+          ],
+        },
+      },
+    },
+    {
+      category: "remediation",
+      systemFindingId: "gateway-port",
+      question: "Which clients might be affected?",
+    },
+    signal(),
+  );
+  expect(prepared.prompt.context).toContain('"applicationListener":8899');
+  expect(prepared.plan?.correction).toContain("4321:8899");
+  const complete = vi
+    .fn<InvestigationProvider["complete"]>()
+    .mockResolvedValue({
+      text: response("R1").replace(
+        "A static import was identified.",
+        "The application listens on 4321.",
+      ),
+    });
+  await expect(
+    investigate(
+      {
+        ...createMockProvider(complete, true),
+        processing: "local",
+        kind: "llama.cpp",
+      },
+      prepared,
+      signal(),
+    ),
+  ).rejects.toMatchObject({ code: "RESPONSE" });
+  expect(prepared.toolEvents[0]?.name).toBe("get_service_configuration");
+});
+
+test("local recovery unwraps a single JSON fence and still enforces provenance", async () => {
+  for (const reference of ["R1", "R774"]) {
+    const complete = vi
+      .fn<InvestigationProvider["complete"]>()
+      .mockResolvedValue({ text: "```json\n" + response(reference) + "\n```" });
+    const result = investigate(
+      { ...createMockProvider(complete), kind: "ollama", processing: "local" },
+      prepareInvestigation(scope, request, signal()),
+      signal(),
+    );
+    if (reference === "R1")
+      await expect(result).resolves.toMatchObject({ status: "answered" });
+    else await expect(result).rejects.toMatchObject({ code: "RESPONSE" });
+    expect(complete).toHaveBeenCalledTimes(1);
+  }
+});
+
+test("repeated retrieval preserves row identities and drops stale question handles", () => {
+  const prepared = prepareInvestigation(scope, request, signal(), 4096, [
+    "Explain R2",
+    "Earlier topic",
+    "Earlier topic",
+  ]);
+  const command = {
+    name: "get_direct_dependencies",
+    arguments: { node: "N1" },
+  };
+  expect(prepared.useTool(command, signal())).toBe(true);
+  const count = prepared.refs.size;
+  expect(prepared.useTool(command, signal())).toBe(true);
+  expect(prepared.refs.size).toBe(count);
+  expect(prepared.toolPrompt().context).toContain(
+    '"earlierQuestions":["Earlier topic"]',
+  );
+});
+
+test("runtime evidence is local and event identifiers stay outside the model prompt", async () => {
+  const prepared = prepareInvestigation(
+    {
+      ...scope,
+      graph: null,
+      runtime: {
+        synthetic: true,
+        rows: [
+          {
+            eventId: "private-event",
+            sampleStatus: 503,
+            incomplete: true,
+            from: 1,
+            to: 2,
+            state: "correlated",
+            requests: 10,
+            errors: 1,
+            medianMs: 80,
+            p95Ms: 100,
+            rules: ["http-failure"],
+          },
+        ],
+      },
+    },
+    { category: "diagnostic", question: "Which calls failed?" },
+    signal(),
+  );
+  expect(
+    prepared.validateText("Two synthetic sessions were analyzed.", [
+      ...prepared.refs.values(),
+    ]),
+  ).toBe(false);
+  expect(
+    prepared.validateText("HTTP 404 was returned.", [
+      ...prepared.refs.values(),
+    ]),
+  ).toBe(false);
+  expect(
+    prepared.validateText("The sampled response was HTTP 503.", [
+      ...prepared.refs.values(),
+    ]),
+  ).toBe(true);
+  for (const text of [
+    "The failure was caused by timing.",
+    "The root cause is latency.",
+    "99 requests",
+    "3 errors",
+  ])
+    expect(prepared.validateText(text, [...prepared.refs.values()])).toBe(
+      false,
+    );
+  expect(
+    prepared.validateText("1 error in 10 requests.", [
+      ...prepared.refs.values(),
+    ]),
+  ).toBe(true);
+  expect(
+    prepared.validateText("1 request returned an HTTP 503 error.", [
+      ...prepared.refs.values(),
+    ]),
+  ).toBe(true);
+  expect(prepared.prompt.context).not.toContain("private-event");
+  expect(prepared.prompt.context).toContain('"sampleStatus":503');
+  const complete = vi
+    .fn<InvestigationProvider["complete"]>()
+    .mockResolvedValue({ text: response("R1") });
+  const external = {
+    ...createMockProvider(complete),
+    processing: "external" as const,
+  };
+  await expect(
+    investigate(
+      external,
+      prepared,
+      signal(),
+      disclosureFingerprint(external, prepared.prompt),
+    ),
+  ).rejects.toMatchObject({ code: "DISCLOSURE" });
+  expect(complete).not.toHaveBeenCalled();
+});
+
+test("advanced tools keep local labels out of prompts and preserve ambiguous symbols", () => {
+  const prepared = prepareInvestigation(
+    {
+      ...scope,
+      snapshot: {
+        ...snapshot,
+        system: {
+          schemaVersion: 1,
+          status: "completed",
+          entities: [],
+          findings: [],
+          relationships: [],
+          advanced: {
+            schemaVersion: 1,
+            partial: true,
+            rows: [
+              {
+                kind: "symbol",
+                file: "private-canary.ts",
+                line: 1,
+                column: 1,
+                label: "canary",
+                target: "",
+                reason: "Imported binding",
+                state: "AMBIGUOUS",
+              },
+            ],
+          },
+        },
+      },
+    },
+    { category: "diagnostic", question: "Which symbol is used?" },
+    signal(),
+  );
+  expect(
+    prepared.useTool(
+      { name: "get_system_architecture", arguments: {} },
+      signal(),
+    ),
+  ).toBe(true);
+  const prompt = prepared.toolPrompt().context;
+  expect(prompt).not.toContain("canary");
+  expect(prompt).toContain("AMBIGUOUS");
+  expect(prepared.wasTruncated()).toBe(true);
+  expect(prepared.validateText("R789 proves it.", [])).toBe(false);
+});

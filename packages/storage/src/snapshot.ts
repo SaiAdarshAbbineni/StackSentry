@@ -79,6 +79,48 @@ function isSystem(value: unknown, graphEvidence: ReadonlySet<string>): boolean {
     !object(value.infrastructure)
   )
     return false;
+  if (value.advanced !== undefined) {
+    const a = value.advanced;
+    if (
+      !object(a) ||
+      a.schemaVersion !== 1 ||
+      typeof a.partial !== "boolean" ||
+      !Array.isArray(a.rows) ||
+      a.rows.length > 12000 ||
+      !(a.rows as unknown[]).every(
+        (r) =>
+          object(r) &&
+          Object.keys(r).length === 8 &&
+          ["file", "label", "target", "reason"].every(
+            (k) => typeof r[k] === "string" && r[k].length <= 4608,
+          ) &&
+          typeof r.kind === "string" &&
+          [
+            "module",
+            "endpoint",
+            "symbol",
+            "metric",
+            "adapter",
+            "configuration",
+            "database",
+            "client",
+            "policy",
+          ].includes(r.kind) &&
+          typeof r.state === "string" &&
+          [
+            "RESOLVED",
+            "UNRESOLVED",
+            "AMBIGUOUS",
+            "UNSUPPORTED",
+            "EXTERNAL",
+          ].includes(r.state) &&
+          [r.line, r.column].every(
+            (n) => typeof n === "number" && Number.isSafeInteger(n) && n > 0,
+          ),
+      )
+    )
+      return false;
+  }
   const entities = ids(value.entities, 12000);
   const locations = ids(value.sources, 16000);
   if (

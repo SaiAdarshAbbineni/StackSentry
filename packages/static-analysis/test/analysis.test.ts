@@ -283,3 +283,46 @@ test("syntax errors, oversize files, cancellation and unsafe candidates do not p
     (await fixture({ "read.ts": "" }, { signal: AbortSignal.abort() })).status,
   ).toBe("cancelled");
 });
+
+test("inventory-only configuration rejects cycles, escapes and executable settings", async () => {
+  for (const parent of [
+    "../outside",
+    "./tsconfig",
+    "plugin",
+    "./node_modules/plugin/config",
+  ]) {
+    const reads: string[] = [];
+    const sources: Record<string, string> = {
+      "tsconfig.json": JSON.stringify({ extends: parent }),
+      "a.ts": 'import "@alias/foo";',
+      "node_modules/plugin/config.json": "{}",
+    };
+    const report = await fixture(sources, {
+      read: (p) => {
+        reads.push(p);
+        return Promise.resolve({ status: "ok", text: sources[p] ?? "" });
+      },
+    });
+    expect(reads).toEqual(["tsconfig.json", "a.ts"]);
+    expect(report.status).toBe("partial");
+    expect(report.modules[0]?.imports[0]?.resolution.status).toBe(
+      "UNSUPPORTED",
+    );
+  }
+});
+test("nested projects resolve the same alias against different local settings", async () => {
+  const report = await fixture({
+    "tsconfig.json": '{"compilerOptions":{"paths":{"#x":["./a"]}}}',
+    "nested/tsconfig.json": '{"compilerOptions":{"paths":{"#x":["./b"]}}}',
+    "root.ts": 'import "#x"',
+    "nested/use.ts": 'import "#x"',
+    "a.ts": "",
+    "nested/b.ts": "",
+  });
+  expect(
+    report.modules.flatMap((m) => m.imports.map((i) => i.resolution)),
+  ).toEqual([
+    { method: "alias", status: "RESOLVED", target: "nested/b.ts" },
+    { method: "alias", status: "RESOLVED", target: "a.ts" },
+  ]);
+});

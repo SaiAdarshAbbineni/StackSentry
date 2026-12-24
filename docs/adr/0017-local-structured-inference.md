@@ -9,3 +9,9 @@ Constrain local decoding to typed JSON using current citation handles. Buffer bo
 Let an operator select a baseline and active scan. Compare only authorized, complete snapshots of one repository. Add a counts-only row to the exact preview and bind both IDs to the preview, job and conversation. Only the active graph supplies navigable entity handles. Model-selected scan IDs would permit unintended reads.
 
 Keep only short-lived operational metadata on jobs. Count tool requests, elapsed milliseconds, available usage and sanitized failure codes. Model names are operator-configured identifiers. Do not put secrets in them. No database migration.
+
+## M10 hardening proposal
+
+Route common local llama.cpp questions through the allowlisted tool interface by intent. This removes one generation round for a predictable retrieval and makes the selection an application decision. The model still explains cited data. Split multi-part responses into named fields before validating every claim. Permit one local JSON fence unwrap. Never retry invalid inference, relax validation or disclose more context to a hosted destination.
+
+Carry explicit TCP roles and client network scope as optional static finding fields. Existing snapshots retain generic review guidance until rescanned. Keep event IDs outside runtime prompts. An authenticated local-only request can link aliased aggregates to evidence in the selected session. Hosted runtime processing remains disabled.

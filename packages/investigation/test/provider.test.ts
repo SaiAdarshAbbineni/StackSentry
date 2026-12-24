@@ -219,3 +219,111 @@ test("a timed-out adapter aborts the request without retrying or exposing a prov
   });
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+test("a local failure claim preserves the actual generated status for downstream citation checks", async () => {
+  const content = JSON.stringify({
+    status: "answered",
+    observation: {
+      httpStatus: "429",
+      text: "A request was rate limited.",
+      citations: ["R1"],
+    },
+    limitation: { text: "One sample only.", citations: ["R1"] },
+  });
+  const request = vi.fn<typeof fetch>().mockResolvedValue(
+    new Response(
+      "data: " +
+        JSON.stringify({
+          choices: [{ delta: { content }, finish_reason: "stop" }],
+          timings: { prompt_ms: 25, predicted_ms: 50 },
+        }) +
+        "\n\ndata: [DONE]\n\n",
+    ),
+  );
+  const provider = createHttpProvider(
+    {
+      kind: "llama.cpp",
+      model: "fixture",
+      endpoint: "http://127.0.0.1:19431/v1/chat/completions",
+    },
+    request,
+  );
+  const result = await provider.complete(
+    {
+      ...input,
+      context: JSON.stringify({
+        question: "What failed?",
+        rows: [
+          {
+            handle: "R1",
+            kind: "session-aggregate",
+            failureSummary: "One failure",
+            sampleStatus: 429,
+          },
+        ],
+      }),
+    },
+    signal(),
+  );
+  expect(result.text).toContain("HTTP 429. A request was rate limited.");
+  expect(result.timings).toMatchObject({ promptMs: 25, generationMs: 50 });
+});
+
+test.each(["metrics", "relationship"])(
+  "reject invented runtime %s for a real citation",
+  async (kind) => {
+    const content = JSON.stringify({
+      status: "answered",
+      [kind]: {
+        text: "Observed",
+        citations: ["R1"],
+        requests: 21,
+        ...(kind === "metrics"
+          ? { errors: 1, percent: 90 }
+          : { from: 1, to: 2, state: "runtime-only" }),
+      },
+      limitation: { text: "Sample only.", citations: ["R1"] },
+    });
+    const request = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        "data: " +
+          JSON.stringify({
+            choices: [{ delta: { content }, finish_reason: "stop" }],
+          }) +
+          "\n\ndata: [DONE]\n\n",
+      ),
+    );
+    const provider = createHttpProvider(
+      {
+        kind: "llama.cpp",
+        model: "fixture",
+        endpoint: "http://127.0.0.1:19431/v1/chat/completions",
+      },
+      request,
+    );
+    await expect(
+      provider.complete(
+        {
+          ...input,
+          context: JSON.stringify({
+            question:
+              kind === "metrics" ? "What percentage?" : "Which relationship?",
+            rows: [
+              {
+                handle: "R1",
+                kind: "session-aggregate",
+                requests: 21,
+                errors: 1,
+                errorPercent: 4.76,
+                from: 1,
+                to: 2,
+                state: "correlated",
+              },
+            ],
+          }),
+        },
+        signal(),
+      ),
+    ).rejects.toThrow();
+  },
+);

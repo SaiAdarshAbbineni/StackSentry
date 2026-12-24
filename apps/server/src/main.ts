@@ -73,6 +73,7 @@ async function main(): Promise<void> {
       jobs,
       token,
       allowedRoots: roots,
+      enableGit: process.env.STACKSENTRY_ENABLE_GIT === "1",
       port,
       ...(investigationProvider ? { investigationProvider } : {}),
       investigationContextBytes: Number(

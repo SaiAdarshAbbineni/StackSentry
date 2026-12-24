@@ -1,3 +1,4 @@
+import type { Capture } from "./safe-reader.js";
 import { analyzeSources } from "@stacksentry/static-analysis";
 import type {
   ExtractionCache,
@@ -12,6 +13,7 @@ export function analyzeRepositoryProfile(
   signal?: AbortSignal,
   cache?: ExtractionCache,
   refresh = false,
+  capture?: Capture,
 ): Promise<StaticAnalysisResult> {
   const paths = profile.files.map(({ path }) => path);
   return analyzeSources({
@@ -27,7 +29,7 @@ export function analyzeRepositoryProfile(
         ),
     packages: profile.packages,
     read: (path, maximum, readSignal) =>
-      readRepositoryText(profile.root, path, maximum, readSignal),
+      readRepositoryText(profile.root, path, maximum, readSignal, capture),
     ...(signal ? { signal } : {}),
     ...(cache
       ? { incremental: { cache, repository: profile.root, refresh } }

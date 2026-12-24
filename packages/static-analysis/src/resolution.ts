@@ -52,66 +52,158 @@ function object(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+interface Config {
+  aliases: Alias[];
+  base?: string;
+  invalid?: true;
+}
+const invalid: Config = { aliases: [], invalid: true };
 export async function loadAliases(
   input: StaticAnalysisInput,
-  hasRootConfig: boolean,
-): Promise<{ aliases: Alias[]; unsupported: boolean }> {
-  if (!hasRootConfig) return { aliases: [], unsupported: false };
-  const read = await input.read("tsconfig.json", 64 * 1024, input.signal);
-  if (read.status !== "ok")
-    return { aliases: [], unsupported: read.status !== "cancelled" };
-  const parsed = ts.parseConfigFileTextToJson("tsconfig.json", read.text);
-  const config: unknown = parsed.config;
-  if (parsed.error || !object(config))
-    return { aliases: [], unsupported: true };
-  const options = config.compilerOptions;
-  if (options === undefined)
-    return { aliases: [], unsupported: config.extends !== undefined };
-  if (!object(options)) return { aliases: [], unsupported: true };
-  const base = options.baseUrl ?? ".";
-  if (
-    typeof base !== "string" ||
-    (base !== "." && !validRelativePath(base.replace(/^\.\//u, "")))
-  ) {
-    return { aliases: [], unsupported: true };
+  inventory: ReadonlySet<string>,
+) {
+  const configs = new Map<string, Config>(),
+    manifests = new Map<string, unknown>();
+  let unsupported = false,
+    remaining = 256;
+  const safe = (path: string) =>
+    validRelativePath(path) &&
+    !path.split("/").includes("node_modules") &&
+    inventory.has(path);
+  async function read(file: string) {
+    if (!safe(file) || --remaining < 0 || input.signal?.aborted) return;
+    const r = await input.read(file, 65536, input.signal);
+    return r.status === "ok" ? r.text : undefined;
   }
-  if (options.paths === undefined)
-    return { aliases: [], unsupported: config.extends !== undefined };
-  if (!object(options.paths)) return { aliases: [], unsupported: true };
-  const entries = Object.entries(options.paths);
-  let incomplete = config.extends !== undefined || entries.length > 128;
-  const aliases: Alias[] = [];
-  for (const [pattern, raw] of entries.slice(0, 128)) {
-    if (
-      !/^[\w@#./*-]{1,200}$/u.test(pattern) ||
-      (pattern.match(/\*/gu)?.length ?? 0) > 1 ||
-      !Array.isArray(raw) ||
-      raw.length === 0 ||
-      raw.length > 8
-    ) {
-      incomplete = true;
-      continue;
+  async function config(path: string, depth = 0): Promise<Config> {
+    if (depth >= 12 || !safe(path)) return invalid;
+    const cached = configs.get(path);
+    if (cached) return cached;
+    configs.set(path, invalid);
+    const raw = await read(path);
+    if (!raw) return invalid;
+    let parsed: ReturnType<typeof ts.parseConfigFileTextToJson>;
+    try {
+      parsed = ts.parseConfigFileTextToJson(path, raw);
+    } catch {
+      return invalid;
     }
-    const targets: string[] = [];
-    for (const target of raw as unknown[]) {
+    const value: unknown = parsed.config;
+    if (parsed.error || !object(value)) return invalid;
+    const folder = posix.dirname(path);
+    let parent: Config = { aliases: [] };
+    if (value.extends !== undefined) {
       if (
-        typeof target !== "string" ||
-        !/^[\w@./*-]{1,300}$/u.test(target) ||
-        (target.match(/\*/gu)?.length ?? 0) > 1 ||
-        target.startsWith("/") ||
-        target.split("/").includes("..")
-      ) {
-        incomplete = true;
-        continue;
-      }
-      const normalized = posix.join(base, target);
-      if (validRelativePath(normalized)) targets.push(normalized);
+        typeof value.extends !== "string" ||
+        !/^\.{1,2}\/[\w./-]+$/u.test(value.extends)
+      )
+        return invalid;
+      const p = posix.join(folder, value.extends);
+      parent = await config(p.endsWith(".json") ? p : p + ".json", depth + 1);
+      if (parent.invalid) return invalid;
     }
-    if (targets.length > 0) aliases.push({ pattern, targets });
+    const opts = value.compilerOptions ?? {};
+    if (!object(opts)) return invalid;
+    let base = parent.base;
+    if (opts.baseUrl !== undefined) {
+      if (
+        typeof opts.baseUrl !== "string" ||
+        !/^[\w.-][\w./-]*$/u.test(opts.baseUrl)
+      )
+        return invalid;
+      base = posix.join(folder, opts.baseUrl).replace(/\/$/u, "");
+      if (base !== "." && !validRelativePath(base)) return invalid;
+    }
+    let aliases = parent.aliases;
+    if (opts.paths !== undefined) {
+      if (!object(opts.paths) || Object.keys(opts.paths).length > 128)
+        return invalid;
+      aliases = [];
+      for (const [pattern, paths] of Object.entries(opts.paths)) {
+        if (
+          !/^[\w@#./*-]{1,200}$/u.test(pattern) ||
+          pattern.split("*").length > 2 ||
+          !Array.isArray(paths) ||
+          !paths.length ||
+          paths.length > 8
+        )
+          return invalid;
+        const targets: string[] = [];
+        for (const target of paths as unknown[]) {
+          if (
+            typeof target !== "string" ||
+            !/^[\w@.*-][\w@./*-]{0,299}$/u.test(target) ||
+            target.split("*").length > 2
+          )
+            return invalid;
+          const normalized = posix.join(base ?? folder, target);
+          if (!validRelativePath(normalized)) return invalid;
+          targets.push(normalized);
+        }
+        aliases.push({ pattern, targets });
+      }
+    }
+    const entry: Config = { aliases, ...(base ? { base } : {}) };
+    configs.set(path, entry);
+    return entry;
   }
-  return { aliases, unsupported: incomplete };
+  for (const file of [...inventory].sort()) {
+    if (!/(?:^|\/)tsconfig\.json$/u.test(file)) continue;
+    const entry = await config(file);
+    if (entry.invalid) unsupported = true;
+  }
+  for (const pkg of input.packages) {
+    if (!pkg.name) continue;
+    const file = posix.join(pkg.scope, "package.json");
+    if (!inventory.has(file)) continue;
+    const raw = await read(file);
+    try {
+      const manifest: unknown = raw ? JSON.parse(raw) : null;
+      if (!object(manifest)) manifests.set(pkg.scope, null);
+      else if (Object.hasOwn(manifest, "exports"))
+        manifests.set(pkg.scope, manifest.exports);
+    } catch {
+      manifests.set(pkg.scope, null);
+    }
+  }
+  return { aliases: { configs, manifests }, unsupported };
 }
 
+function exported(
+  value: unknown,
+  key: string,
+  requireMode: boolean,
+): string | undefined {
+  let entry = value;
+  if (object(value) && Object.keys(value).some((k) => k.startsWith("."))) {
+    if (
+      !Object.keys(value).every((k) => k.startsWith(".")) ||
+      !Object.hasOwn(value, key)
+    )
+      return;
+    entry = value[key];
+  } else if (key !== ".") return;
+  if (object(entry)) {
+    const keys = Object.keys(entry);
+    if (
+      keys.some((k) => !["import", "require", "default", "types"].includes(k))
+    )
+      return;
+    const selected = keys.find(
+      (k) => k === "default" || k === (requireMode ? "require" : "import"),
+    );
+    if (!selected) return;
+    entry = entry[selected];
+  }
+  if (
+    typeof entry === "string" &&
+    /^\.\/[\w./-]+$/u.test(entry) &&
+    validRelativePath(entry.slice(2)) &&
+    !entry.split("/").includes("node_modules")
+  )
+    return entry;
+  return;
+}
 function aliasMatch(
   alias: Alias,
   name: string,
@@ -132,7 +224,7 @@ function aliasMatch(
 export function makeResolver(
   input: StaticAnalysisInput,
   inventory: ReadonlySet<string>,
-  aliases: Alias[],
+  inputs: Awaited<ReturnType<typeof loadAliases>>["aliases"],
 ) {
   const named = new Map<string, AnalysisPackage[]>();
   const scoped = new Map<string, AnalysisPackage>();
@@ -145,7 +237,8 @@ export function makeResolver(
     }
   }
   function local(path: string, method: "relative" | "alias"): ModuleResolution {
-    if (!validRelativePath(path)) return unsupported;
+    if (!validRelativePath(path) || path.split("/").includes("node_modules"))
+      return unsupported;
     if (inventory.has(path))
       return supportedSource(path)
         ? { status: "RESOLVED", target: path, method }
@@ -174,8 +267,13 @@ export function makeResolver(
     return { status: "UNRESOLVED" };
   }
 
-  return (file: string, specifier: string | null): ModuleResolution => {
-    if (!specifier) return unsupported;
+  return (
+    file: string,
+    specifier: string | null,
+    kind = "static",
+  ): ModuleResolution => {
+    if (!specifier || specifier.split("/").includes("node_modules"))
+      return unsupported;
     if (isBuiltin(specifier)) return { status: "BUILTIN" };
     if (
       specifier.startsWith("./") ||
@@ -185,6 +283,23 @@ export function makeResolver(
     ) {
       return local(posix.join(posix.dirname(file), specifier), "relative");
     }
+    let folder = posix.dirname(file);
+    while (
+      folder !== "." &&
+      !inputs.configs.has(posix.join(folder, "tsconfig.json"))
+    )
+      folder = posix.dirname(folder);
+    const settings = inputs.configs.get(posix.join(folder, "tsconfig.json"));
+    if (
+      settings?.invalid ||
+      specifier
+        .split("/")
+        .some(
+          (part) => part === ".." || part === "." || part === "node_modules",
+        )
+    )
+      return unsupported;
+    const aliases = settings?.aliases ?? [];
     const matches = aliases
       .flatMap((alias) => {
         const match = aliasMatch(alias, specifier);
@@ -210,6 +325,10 @@ export function makeResolver(
     }
     if (!/^(?:@[\w.-]+\/)?[\w-][\w.-]*(?:\/[\w./-]+)?$/u.test(specifier))
       return unsupported;
+    if (settings?.base) {
+      const based = local(posix.join(settings.base, specifier), "alias");
+      if (based.status !== "UNSUPPORTED") return based;
+    }
     const name = specifier
       .split("/")
       .slice(0, specifier.startsWith("@") ? 2 : 1)
@@ -220,6 +339,25 @@ export function makeResolver(
         status: "AMBIGUOUS",
         candidates: workspace.map(({ scope }) => scope).sort(),
       };
+    if (workspace?.[0] && inputs.manifests.has(workspace[0].scope)) {
+      const scope = workspace[0].scope;
+      const target = exported(
+        inputs.manifests.get(scope),
+        "." + specifier.slice(name.length),
+        kind === "require" || (kind !== "dynamic" && /\.c[jt]s$/u.test(file)),
+      );
+      if (!target) return unsupported;
+      const entry = local(posix.join(scope, target), "alias");
+      return entry.status === "RESOLVED" && "target" in entry
+        ? {
+            status: "RESOLVED",
+            method: "workspace-package",
+            scope,
+            target: entry.target,
+          }
+        : entry;
+    }
+    if (workspace?.[0] && specifier !== name) return unsupported;
     if (workspace?.[0])
       return {
         status: "RESOLVED",

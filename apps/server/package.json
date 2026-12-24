@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@stacksentry/core": "workspace:*",
+    "@stacksentry/runtime-intelligence": "workspace:*",
     "@stacksentry/jobs": "workspace:*",
     "@stacksentry/investigation": "workspace:*",
     "@stacksentry/storage": "workspace:*",

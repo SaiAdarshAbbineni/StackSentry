@@ -72,7 +72,7 @@ pnpm.cmd build
 node tools/verify-demo-browser.mjs --live-llama
 ```
 
-This test creates its own temporary server. The ten cases include a follow-up, missing runtime evidence, an invented reference and an instruction in a synthetic file. The verifier explicitly requests tools. Review the returned claims even when the checks match. The local adapter uses bounded SSE with a 60-second call deadline. Hosted requests still need exact approval. Stop the server with Ctrl+C when finished.
+This test creates its own temporary server. The thirteen static cases include a follow-up, missing runtime evidence, an invented reference and an instruction in a synthetic file. The verifier uses ordinary questions. StackSentry routes llama.cpp requests by intent. Run the same command with --runtime-live instead for just the synthetic runtime investigation and non-AI demo checks. The full llama.cpp run includes runtime evidence before static questions. Review the returned claims even when the checks match. The local adapter uses bounded SSE with a 60-second call deadline. Hosted requests still need exact approval. Stop the server with Ctrl+C when finished.
 
 ## Run the offline verification
 

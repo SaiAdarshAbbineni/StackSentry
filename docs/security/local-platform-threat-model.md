@@ -30,3 +30,31 @@ The service bounds model calls, supports cancellation, and validates citations a
 Infrastructure analysis reads discovered configurations under the same repository trust boundary. YAML input is bounded before structure is composed. Aliases, explicit tags, merge syntax, and unsafe build contexts do not resolve. Environment file contents and commands are never opened or interpreted. System views still expose local names and paths to authorized users. The CLI's `--redacted` summary omits these strings. Full legacy reports can carry sensitive values and need deliberate handling.
 
 A deployment selection and service binding can refer only to discovered inputs. Policy paths, network names, alias lists, and configured binding counts are validated and bounded. A binding never expands the scan root or executes a target entry point. Unsupported network or startup configuration can suppress a diagnostic. SQLite validates references for the optional deployment projection. AI receives allowlisted rule names and opaque evidence IDs under the existing consent controls. Static hostnames and module paths remain available in authorized local views.
+
+## Isolated correction boundary
+
+The same loopback bearer guards history, plans and actions. A token holder is an operator. Do not share credentials. The browser submits a finding ID and scoped decisions, never replacement bytes, paths or commands. Exact hosted disclosure controls still apply to investigations. Runtime data stays local. Patch content is never sent to a model by this flow.
+
+Trust the host, SQLite file, process account and private temporary parent. OS permissions on Windows are inherited. Authorized root files may contain embedded secrets despite path filtering. Inspect the complete file list before allowing temporary copies. No whole-tree copy, target execution, Git operations or automatic deletion of unexpected files. Reject changed fingerprints and scoped state conflicts. Path checks and unlink are separate system calls, so hostile same-user directory swaps remain a risk. The database and temporary copies have independent lifetimes. Preserve the database until rollback is complete. See [recovery](../engineering/remediation-walkthrough.md).
+
+## Advanced static observations
+
+Configuration paths can only select existing inventory entries. No compiler host, executable extends, project plugin, package install, database connection or container runtime is invoked. Config and symbol traversal limits bound work. Oversized, missing or ambiguous inputs can lose coverage. Same-user filesystem races remain possible under the existing reader.
+
+Names, module paths, route templates, policy scopes and model identifiers can contain sensitive text. Keep local storage and the bearer private. The new investigation projection uses opaque handles, fixed categories and numbers. Hosted disclosure still requires the exact approved payload. Never put credentials in names or questions. No additional edit strategy is authorized by this projection.
+
+## Developer workflows
+
+Use a trusted local Git binary, object store, OS account and temporary directory. The adapter reads local commits and isolated metadata without inheriting hooks, command filters, external diffs or credential helpers. It refuses linked object directories and alternates. Path checks and repeated directory identity checks cannot prevent every concurrent substitution. Malicious object decompression, index parsing and host resource exhaustion remain possible. Do not use a hostile Git installation or externally writable object store. Temporary trees include ordinary tracked bytes. Crash recovery may require private cleanup.
+
+The editor targets only http://127.0.0.1:4318, rejects redirects and remote windows, requires workspace trust and scan approval and keeps the token in VS Code SecretStorage. Ensure your service owns that port before connecting. A local process that impersonates the server could capture a token. Disconnect clears the editor copy. Rotate the server credential separately. Problems and output channels can reveal relative paths and model responses. File identity checks are advisory against local races. Operator control of the service and allowed roots remains necessary.
+
+Review output excludes raw source, absolute roots, literal routes and configuration values by projection. Paths, branch names and hashes still reveal metadata. Inspect before disclosure. Require independent review for policy, analyzer pins and workflow changes. CI does not invoke the model. Never run contributor code in a privileged job. Keep optional reports off external systems until separately approved. The workflow example never invokes remediation.
+
+## Product review surfaces
+
+The workspace route returns the operator's allowlist to the authenticated local user. Protect the bearer as access to every registered root. Do not share settings screenshots. A demo generates an ephemeral token outside its copied fixture. Use a private OS profile and temp directory. Forced termination can leave files behind. Browser history entries can retain opaque selection IDs. A reload needs fresh authentication.
+
+Git comparison defaults off. Require explicit operator enablement, a trusted Git executable and object store, an authenticated registered root, user consent and full commit IDs or HEAD. A bounded worker reads local objects. The worker is a scheduling boundary, not a security sandbox. Cooperative cancellation and root rechecks cannot exclude every race. Never enable the option for unknown local object stores. Treat sanitized previews as confidential until reviewed. No upload is performed.
+
+Consent for policy review permits a bounded current configuration read. Compare file identity and digest with the latest scan before displaying declarations. A changed or missing fingerprint requires a fresh scan. Policy text and filenames are untrusted data. The editor independently validates local workspace membership, current scan and evidence location. Timestamp and canonical-path checks cannot prove atomic file identity at open time.

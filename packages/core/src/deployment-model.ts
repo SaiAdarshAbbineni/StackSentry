@@ -1,3 +1,4 @@
+import { expressRoutes, matchesPath } from "@stacksentry/static-analysis";
 import type { SourceModule } from "@stacksentry/static-analysis";
 import type {
   ComposeService,
@@ -44,6 +45,7 @@ export function deploymentModel(
   observed: Observe,
   complete: boolean,
 ) {
+  const resolveRoutes = expressRoutes(modules);
   const config = source({
     file: "stacksentry.config.json",
     line: 1,
@@ -179,8 +181,8 @@ export function deploymentModel(
       port?.protocol === "tcp" &&
       port.target !== listener.port
     ) {
-      findings.push(
-        finding(
+      findings.push({
+        ...finding(
           "compose-application-target-port-mismatch",
           "Compose target port differs from the bound application listener",
           "Compare the declared container target port with the cited application listener. Confirm the actual container entry point and check for forwarding or runtime overrides.",
@@ -188,7 +190,12 @@ export function deploymentModel(
           [...proof, source(port.position)],
           true,
         ),
-      );
+        portFacts: {
+          ...(port.published ? { publishedHost: port.published } : {}),
+          containerTarget: port.target,
+          applicationListener: listener.port,
+        },
+      });
     }
   }
 
@@ -232,7 +239,14 @@ export function deploymentModel(
       title: string,
       next: string,
       proof = evidence,
-    ) => findings.push(finding(id, title, next, entities, proof, true));
+    ) =>
+      findings.push({
+        ...finding(id, title, next, entities, proof, true),
+        clientScope:
+          contract.context === "container"
+            ? "internal-service-hostname"
+            : "external-client-origin",
+      });
     if (contract.context === "container") {
       if (!sharesNetwork(from, to.entity)) continue;
       if (origin.host === "localhost" || origin.host === "127.0.0.1") {
@@ -308,39 +322,35 @@ export function deploymentModel(
       )
     )
       continue;
-    const routes = to.module.server.filter(
-      ({ kind }) => kind !== "application",
-    );
-    if (
-      routes.length === 0 ||
-      contract.method === "HEAD" ||
-      contract.method === "OPTIONS" ||
-      routes.some(
-        (route) =>
-          route.kind !== "route" || !route.path || /[:*]/u.test(route.path),
-      )
-    )
+    const app = to.module.server.find((s) => s.kind === "application");
+    if (!app || contract.method === "HEAD" || contract.method === "OPTIONS")
       continue;
-    const canonical = (path: string) => path.toLowerCase().replace(/\/$/u, "");
-    const atPath = routes.filter(
-      ({ path }) => canonical(path ?? "") === canonical(contract.path),
+    const { complete: covered, routes } = resolveRoutes(
+      to.module.path,
+      app.binding,
     );
-    if (atPath.some(({ method }) => method === contract.method)) continue;
+    if (!covered || !routes.length) continue;
+    const atPath = routes.filter((r) => matchesPath(r.path, contract.path));
+    if (atPath.some((r) => r.method === contract.method)) continue;
     const comparable = atPath[0] ?? routes[0];
+    const registration = comparable?.evidence.at(-1);
     const route =
-      comparable &&
-      observed(
-        { file: to.module.path, ...comparable.evidence.start },
-        "server",
-      );
+      registration &&
+      observed({ file: registration.file, ...registration.start }, "server");
     if (route)
       advisory(
         "deployment-api-contract-mismatch",
         atPath.length
           ? "Bound application declares a different HTTP method at the client path"
-          : "Client path is absent from the bound module's direct route declarations",
-        "Review the cited client and the bound module's direct route declarations. Routes registered elsewhere or added at runtime may change the effective API.",
-        [...evidence, route],
+          : "Client path is absent from the bound module's supported route declarations",
+        "Review the cited client and the bound module's supported route declarations. Routes registered elsewhere or added at runtime may change the effective API.",
+        [
+          ...evidence,
+          ...(comparable?.evidence.slice(0, -1) ?? []).map((e) =>
+            source({ file: e.file, ...e.start }),
+          ),
+          route,
+        ],
       );
   }
   return { deployment, findings, connections };

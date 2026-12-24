@@ -98,6 +98,8 @@ test("initializes and reopens a migrated database with an atomic versioned snaps
     expect(raw.prepare("SELECT version FROM schema_migrations").all()).toEqual([
       { version: 1 },
       { version: 2 },
+      { version: 3 },
+      { version: 4 },
     ]);
   } finally {
     raw.close();
@@ -130,7 +132,7 @@ test("failed migrations are atomic and unsupported versions are rejected", () =>
     expect(() =>
       applyMigrations(raw, [
         ...migrations,
-        { version: 2, sql: "CREATE TABLE extra(id INTEGER); INVALID" },
+        { version: 5, sql: "CREATE TABLE extra(id INTEGER); INVALID" },
       ]),
     ).toThrow();
     expect(
@@ -138,7 +140,7 @@ test("failed migrations are atomic and unsupported versions are rejected", () =>
     ).toEqual([]);
     applyMigrations(raw);
     applyMigrations(raw);
-    raw.exec("INSERT INTO schema_migrations VALUES (3,0)");
+    raw.exec("INSERT INTO schema_migrations VALUES (5,0)");
     expect(() => applyMigrations(raw)).toThrow("Unsupported");
   } finally {
     raw.close();
@@ -219,4 +221,147 @@ test("recovers only running jobs and prunes terminal results only with explicit 
   expect(
     store.listScans({ before: third.sequence, limit: 1 }).map(({ id }) => id),
   ).toEqual([second.id]);
+});
+
+test("runtime persistence survives restart, enforces revision and cascades with its scan", () => {
+  const store = open();
+  const repo = store.registerRepository(source);
+  const scan = store.createScan(repo.id);
+  store.claimNextScan();
+  store.finishScan(scan.id, "COMPLETED", snapshot);
+  const entry = {
+    id: "test",
+    scanId: scan.id,
+    revision: 0,
+    expiresAt: Date.now() + 60000,
+  };
+  store.saveRuntime(entry);
+  store.close();
+  const again = open();
+  expect(again.readRuntime(scan.id, "test")).toBe(JSON.stringify(entry));
+  expect(again.readRuntime("other", "test")).toBeUndefined();
+  again.saveRuntime({ ...entry, revision: 1 });
+  expect(() => again.saveRuntime({ ...entry, revision: 1 })).toThrow("changed");
+  expect(again.getSnapshot(scan.id)).toEqual(snapshot);
+  again.deleteScan(scan.id);
+  expect(again.readRuntime(scan.id, "test")).toBeUndefined();
+});
+
+test("migration from v2 preserves existing scan history and expiry purge removes only due sessions", () => {
+  mkdirSync(join(root, "data"));
+  const raw = new DatabaseSync(database);
+  try {
+    applyMigrations(raw, migrations.slice(0, 2));
+    raw
+      .prepare("INSERT INTO repositories VALUES(?,?,?,?)")
+      .run("repo", source, source, 1);
+    raw.exec(
+      "INSERT INTO scans(id,repository_id,status,created_at) VALUES ('old','repo','COMPLETED',1)",
+    );
+    raw
+      .prepare("INSERT INTO scan_snapshots VALUES ('old',1,?)")
+      .run(JSON.stringify(snapshot));
+  } finally {
+    raw.close();
+  }
+  const store = open();
+  expect(store.getSnapshot("old")).toEqual(snapshot);
+  const now = Date.now();
+  for (const [id, expiresAt] of [
+    ["first", now + 10000],
+    ["second", now + 20000],
+  ] as const)
+    store.saveRuntime({ scanId: "old", revision: 0, id, expiresAt });
+  store.purgeRuntime(now + 10000);
+  expect(store.runtimeIds("old")).toEqual(["second"]);
+  expect(store.getSnapshot("old")).toEqual(snapshot);
+});
+
+test("concurrent runtime revisions cannot replay or resurrect revoked data", async () => {
+  const store = open(),
+    repository = store.registerRepository(source);
+  const scan = store.createScan(repository.id);
+  store.claimNextScan();
+  store.finishScan(scan.id, "COMPLETED", snapshot);
+  const original = {
+    scanId: scan.id,
+    id: "first",
+    expiresAt: Date.now() + 60000,
+    revision: 0,
+  };
+  store.saveRuntime(original);
+  const updates = await Promise.allSettled(
+    [1, 2].map((n) =>
+      Promise.resolve().then(() =>
+        store.saveRuntime({ ...original, revision: 1, n }),
+      ),
+    ),
+  );
+  expect(updates.map((u) => u.status)).toEqual(["fulfilled", "rejected"]);
+  store.deleteRuntime(scan.id, "first");
+  expect(() => store.saveRuntime({ ...original, revision: 2 })).toThrow();
+  store.saveRuntime({ ...original, id: "other" });
+  store.purgeRuntime(original.expiresAt);
+  expect(() =>
+    store.saveRuntime({ ...original, id: "other", revision: 1 }),
+  ).toThrow();
+  store.saveRuntime(original);
+  expect(store.deleteRepository(repository.id)).toBe(true);
+  expect(() => store.saveRuntime({ ...original, revision: 1 })).toThrow();
+  expect(store.readRuntime(scan.id, "first")).toBeUndefined();
+});
+test("a failed runtime update rolls back its revision across a restart", () => {
+  const store = open(),
+    repo = store.registerRepository(source);
+  const scan = store.createScan(repo.id);
+  store.claimNextScan();
+  store.finishScan(scan.id, "COMPLETED", snapshot);
+  const v = {
+    scanId: scan.id,
+    id: "session",
+    expiresAt: Date.now() + 60000,
+    revision: 0,
+  };
+  store.saveRuntime(v);
+  const raw = new DatabaseSync(database);
+  try {
+    raw.exec(
+      "CREATE TRIGGER reject_update BEFORE UPDATE ON runtime_sessions BEGIN SELECT RAISE(ABORT,'stop'); END",
+    );
+    expect(() => store.saveRuntime({ ...v, revision: 1 })).toThrow();
+  } finally {
+    raw.close();
+  }
+  store.close();
+  expect(open().readRuntime(scan.id, v.id)).toEqual(JSON.stringify(v));
+});
+
+test("interrupted remediation keeps the repository lease and scan across restart", () => {
+  const store = open(),
+    repo = store.registerRepository(source),
+    scan = store.createScan(repo.id);
+  store.claimNextScan();
+  store.finishScan(scan.id, "COMPLETED", snapshot);
+  const active = {
+    id: "one",
+    repositoryId: repo.id,
+    scanId: scan.id,
+    revision: 0,
+    state: "VERIFYING",
+  };
+  store.recordRemediation(active, true);
+  store.close();
+  const resumed = open();
+  expect(resumed.remediationHistory(scan.id)).toEqual([JSON.stringify(active)]);
+  expect(resumed.deleteRepository(repo.id)).toBe(false);
+  expect(resumed.getSnapshot(scan.id)).toEqual(snapshot);
+  expect(() =>
+    resumed.recordRemediation({ ...active, id: "two" }, true),
+  ).toThrow();
+  const released = { ...active, state: "ROLLED_BACK", revision: 1 };
+  resumed.recordRemediation(released, false);
+  expect(() =>
+    resumed.recordRemediation({ ...active, revision: 1 }, true),
+  ).toThrow();
+  expect(resumed.deleteRepository(repo.id)).toBe(true);
 });

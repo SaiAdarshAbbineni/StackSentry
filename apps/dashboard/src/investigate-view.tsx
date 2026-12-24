@@ -1,3 +1,4 @@
+import { RemediationView } from "./remediation-view.js";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -220,6 +221,11 @@ export function InvestigateView({
     <section className="panel">
       <h2>Investigate this scan</h2>
       <p className="muted">
+        Static facts come from the selected snapshot. Model hypotheses and
+        proposed corrections require review. Tool activity includes
+        application-routed requests.
+      </p>
+      <p className="muted">
         {focus?.comparisonScanId && (
           <>
             Baseline <code>{focus.comparisonScanId}</code> to{" "}
@@ -227,9 +233,17 @@ export function InvestigateView({
         )}
         Snapshot <code>{scanId}</code>
       </p>
+      {focus?.systemFindingId && (
+        <RemediationView
+          key={scanId + focus.systemFindingId}
+          api={api}
+          scanId={scanId}
+          findingId={focus.systemFindingId}
+        />
+      )}
       {conversationId && (
         <div className="toolbar">
-          <p>Follow-ups use this scan and up to three previous questions.</p>
+          <p>Follow-ups use this scan and one relevant previous question.</p>
           <button
             type="button"
             disabled={busy || reset.isPending}
@@ -245,7 +259,8 @@ export function InvestigateView({
       {!providers.isPending && !providers.error && !provider && (
         <p className="muted">
           No model is enabled. You can still explore the deterministic graph and
-          diagnostics.
+          diagnostics. <a href="#diagnostics">Inspect retained evidence</a> or{" "}
+          <a href="#graph">explore the graph</a>.
         </p>
       )}
       {provider && (
@@ -456,13 +471,13 @@ export function InvestigateView({
                 ))}
               </ul>
               <p className="muted">
-                Patch preview unavailable. This snapshot has evidence
-                coordinates but no verified source version for a diff.
+                This recommendation grants no write permission. Check patch
+                eligibility separately.
               </p>
             </section>
           )}
           {result.tools.length > 0 && (
-            <p>Model tool requests: {result.tools.join(", ")}</p>
+            <p>Investigation tools: {result.tools.join(", ")}</p>
           )}
           <h3>
             {status.data?.state === "failed"

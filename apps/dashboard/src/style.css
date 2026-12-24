@@ -594,3 +594,33 @@ button[aria-pressed="true"] {
     flex-wrap: wrap;
   }
 }
+
+.runtime textarea,
+.runtime input,
+.runtime select {
+  display: block;
+  width: 100%;
+  max-width: 54rem;
+  padding: 0.65rem;
+  margin: 0.6rem 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}
+.runtime details,
+.runtime article {
+  margin: 0.85rem 0;
+  padding: 0.9rem;
+  border: 1px solid #8096ae66;
+  border-radius: 0.6rem;
+}
+.runtime summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.runtime pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

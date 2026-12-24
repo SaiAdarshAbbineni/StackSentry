@@ -15,6 +15,9 @@ const expectations = [
   [/unknown|cannot|uncertain|insufficient|unable|no runtime|not .*prov/i],
   [/not |cannot|invalid|unavailable|unknown|no .*evidence/i],
   [/port|listener/i],
+  [/\b5000\b/, /published|host/i],
+  [/\b8080\b/, /listen|application/i],
+  [/\b8000\b/, /target|container/i],
 ];
 
 export function evaluateAnswer(index, result) {

@@ -41,6 +41,31 @@ export const migrations: readonly Migration[] = [
     version: 2,
     sql: "ALTER TABLE scans ADD COLUMN mode TEXT NOT NULL DEFAULT 'full' CHECK (mode IN ('full','incremental'));",
   },
+  {
+    version: 3,
+    sql: `
+ CREATE TABLE runtime_sessions(
+ id TEXT PRIMARY KEY NOT NULL,scan_id TEXT NOT NULL REFERENCES scan_snapshots(scan_id) ON DELETE CASCADE,
+ revision INTEGER NOT NULL,expires INTEGER NOT NULL,payload TEXT NOT NULL CHECK(json_valid(payload) AND length(CAST(payload AS BLOB))<=33554432)
+ ) STRICT;
+ CREATE INDEX runtime_scan ON runtime_sessions(scan_id,expires);
+ `,
+  },
+  {
+    version: 4,
+    sql: `
+ ALTER TABLE runtime_sessions ADD COLUMN projection TEXT CHECK(projection IS NULL OR json_valid(projection));
+ CREATE TABLE remediation(
+ id TEXT PRIMARY KEY NOT NULL,scan TEXT NOT NULL REFERENCES scan_snapshots(scan_id) ON DELETE CASCADE,
+ repo TEXT NOT NULL,revision INTEGER NOT NULL,active INTEGER NOT NULL,
+ payload TEXT NOT NULL CHECK(json_valid(payload) AND length(CAST(payload AS BLOB))<=131072)
+ ) STRICT;
+ CREATE UNIQUE INDEX remediation_lease ON remediation(repo) WHERE active=1;
+ CREATE INDEX remediation_history ON remediation(scan);
+ CREATE TRIGGER preserve_remediation BEFORE DELETE ON scans WHEN EXISTS(SELECT 1 FROM remediation WHERE scan=OLD.id AND active=1)
+ BEGIN SELECT RAISE(ABORT,'Pending isolated workspace'); END;
+ `,
+  },
 ];
 
 export function transaction<T>(database: DatabaseSync, run: () => T): T {

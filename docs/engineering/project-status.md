@@ -37,7 +37,7 @@ The [CI workflow](../../.github/workflows/ci.yml) ran on the intended M9 commit 
 
 ## Production audit
 
-Run [48984921520](https://github.com/SaiAdarshAbbineni/StackSentry/actions/runs/48984921520) at 0719716 passed Ubuntu. Windows stopped on ten storage and scheduler fixture registration failures. The earlier monitor inventory failure was absent. M9 awaits an approved push and fresh hosted verification. M10 has verified local llama.cpp inference but failed the semantic gate on impact, correction and the invented reference. M11 is design only. [Execution record](production-execution.md) · [Remaining milestones](product-completion-roadmap.md)
+Run [48984921520](https://github.com/SaiAdarshAbbineni/StackSentry/actions/runs/48984921520) at 0719716 passed Ubuntu. Windows stopped on ten storage and scheduler fixture registration failures. The earlier monitor inventory failure was absent. [Run 51303392516](windows-registration-checkpoint.md) passed both jobs at 2ff5fee. See the [new execution record](runtime-intelligence-execution.md) for M10 and the first M11 implementation. [Execution record](production-execution.md) · [Remaining milestones](product-completion-roadmap.md)
 
 ## Repository discovery
 
@@ -54,7 +54,7 @@ SS-013 through SS-016 add repository-local ignore rules, bounded text reads, fil
 
 ## Local platform
 
-M5 and M6 have a runnable implementation. The standard test suite and backend verifiers passed on Windows and Ubuntu WSL. The dashboard browser workflow passed in Chrome on Windows. Hosted Ubuntu passed the backend verifiers. The Windows job stopped at the test step, so it has no hosted result for the compiled verifiers. The [platform ADRs](../adr/README.md) for SQLite, scan workers, and loopback delivery await owner approval. The [threat model](../security/local-platform-threat-model.md) records residual risks.
+M5 and M6 have a runnable implementation. The standard test suite and backend verifiers passed on Windows and Ubuntu WSL. The dashboard browser workflow passed in Chrome on Windows. Hosted Ubuntu passed the backend verifiers. Windows and Ubuntu passed the compiled verifiers at 2ff5fee. The [platform ADRs](../adr/README.md) for SQLite, scan workers, and loopback delivery await owner approval. The [threat model](../security/local-platform-threat-model.md) records residual risks.
 
 ## Architecture investigations and incremental analysis
 
@@ -62,4 +62,20 @@ The optional investigation path supports bounded local model tools, follow-up qu
 
 ## Advanced architecture intelligence
 
-M9 adds a navigable system view, static Dockerfile and Compose observations, exact package policy checks, module environment-variable contracts, and an opt-in standalone deployment model with scoped port, origin, hostname and direct-route advisories. **Closure remains blocked on hosted Windows.** The follow-up run narrowed the native readiness error to root inventory on an NTFS temporary drive. The release preparation aligns native root resolution and preserves link rejection. Effective Compose overlays, runtime networking, automatic strong entry-point binding and broader policy types remain open. [Release checkpoint](resume-release-checkpoint.md)
+M9 adds a navigable system view, static Dockerfile and Compose observations, exact package policy checks, module environment-variable contracts, and an opt-in standalone deployment model with scoped port, origin, hostname and direct-route advisories. Both hosted runners passed at 2ff5fee. The follow-up run narrowed the native readiness error to root inventory on an NTFS temporary drive. The release preparation aligns native root resolution and preserves link rejection. Effective Compose overlays, runtime networking, automatic strong entry-point binding and broader policy types remain open. [Release checkpoint](resume-release-checkpoint.md)
+
+## M10 through M12
+
+The [M10 and M11 checkpoint](m11-release-checkpoint.md) predates remediation. M10 supports local cited investigation with model variability. M11 adds bounded imports, revision checks, deletion, expiry and projected reads. M12 supports one reviewed Compose destination change in a temporary subset under ADR 0019. [Execution record](remediation-execution.md) and [walkthrough](remediation-walkthrough.md). All three await release review. Hosted success at 2ff5fee excludes these changes.
+
+## M13 advanced intelligence
+
+A bounded implementation is available locally for supported resolver, symbol, HTTP, Mongoose, configuration, governance and metric observations. See the [execution record](advanced-intelligence-execution.md). ADR 0020 is accepted. The [M13 checkpoint](checkpoint-m13.md) records three real source samples and an isolated benchmark. Hosted verification of the actual revision is pending. Remediation scope remains unchanged.
+
+## M14 developer workflows
+
+Local CLI review, read-only Git analysis, strict policy checks, structured exports, a reusable workflow example and a private VS Code adapter are implemented. [Verification and limitations](developer-integration-execution.md). ADR 0021 is accepted. See the [acceptance gates](checkpoint-m14.md). Hosted execution and publication are pending separate authorization.
+
+## M15 product experience
+
+[Local implementation and measurements](product-experience-execution.md) cover the dashboard shell, opt-in demo, findings and evidence, policy verification, Git comparison, report download, private editor and investigation workflows. ADR 0022 and [v1 scope](v1-release-scope.md) await review. Accessibility, containment and hosted verification remain release gates. The previous hosted baseline is 2ff5fee.

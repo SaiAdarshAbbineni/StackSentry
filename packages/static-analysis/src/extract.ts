@@ -1,3 +1,4 @@
+import { mongoose } from "./mongoose.js";
 import ts from "typescript";
 import type {
   ImportReference,
@@ -176,6 +177,7 @@ export function extract(
   const unbound = (name: string) => !bindingCounts.has(name);
   const express = new Map<string, "application" | "router">();
   const axios = new Set<string>();
+  const instances = new Map<string, { origin: string; path: string }>();
   const vite = new Set<string>();
   const servers = new Map<string, "application" | "router">();
   const numericConstants = new Map<string, ts.NumericLiteral>();
@@ -213,6 +215,17 @@ export function extract(
         ) {
           express.set(name, "application");
           continue;
+        }
+        if (
+          ts.isPropertyAccessExpression(call.expression) &&
+          call.expression.name.text === "create" &&
+          axios.has(nameOf(call.expression.expression) ?? "")
+        ) {
+          const base = endpoint(
+            textOf(objectProperty(call.arguments[0], "baseURL")),
+          );
+          if (base?.origin)
+            instances.set(name, { origin: base.origin, path: base.path });
         }
         let kind = direct ? express.get(direct) : undefined;
         if (
@@ -317,7 +330,21 @@ export function extract(
           clause.elements.every((element) => element.isTypeOnly),
         );
       if (node.moduleSpecifier)
-        addImport(node, "re-export", node.moduleSpecifier, typeOnly);
+        addImport(
+          node,
+          "re-export",
+          node.moduleSpecifier,
+          typeOnly,
+          clause && ts.isNamedExports(clause)
+            ? clause.elements.map((e) => ({
+                imported: nameOf(e.propertyName ?? e.name) ?? "",
+                local: nameOf(e.name) ?? "",
+                typeOnly: e.isTypeOnly || node.isTypeOnly,
+              }))
+            : clause
+              ? [{ imported: "*", local: clause.name.text, typeOnly }]
+              : [],
+        );
       const kind = node.moduleSpecifier ? "re-export" : "named";
       if (clause && ts.isNamedExports(clause)) {
         for (const element of clause.elements) {
@@ -371,13 +398,32 @@ export function extract(
       }
       if (
         !source.isDeclarationFile &&
+        ts.isElementAccessExpression(node.expression)
+      ) {
+        const receiver = nameOf(node.expression.expression);
+        if (receiver && servers.has(receiver))
+          result.server.push({
+            kind: "unresolved-routing",
+            binding: receiver,
+            evidence: evidence(node, "server"),
+          });
+      }
+      if (
+        !source.isDeclarationFile &&
         ts.isPropertyAccessExpression(node.expression)
       ) {
         const receiver = nameOf(node.expression.expression);
         const member = node.expression.name.text;
         const method = member.toUpperCase();
         if (receiver && servers.has(receiver)) {
-          const route = routePath(textOf(node.arguments[0]));
+          const unconditional =
+            ts.isExpressionStatement(node.parent) &&
+            node.parent.parent === source &&
+            !node.questionDotToken &&
+            !node.expression.questionDotToken;
+          const route = unconditional
+            ? routePath(textOf(node.arguments[0]))
+            : null;
           const router = nameOf(node.arguments[1]);
           if (methods.has(method) && route && node.arguments.length >= 2) {
             result.server.push({
@@ -391,7 +437,8 @@ export function extract(
             member === "use" &&
             route &&
             router &&
-            servers.get(router) === "router"
+            node.arguments.length === 2 &&
+            unique(router)
           ) {
             result.server.push({
               kind: "mount",
@@ -480,6 +527,18 @@ export function extract(
               });
             }
           }
+        }
+        const baseClient = receiver ? instances.get(receiver) : undefined;
+        if (baseClient && methods.has(method) && node.arguments.length === 1) {
+          const suffix = routePath(textOf(node.arguments[0]));
+          if (suffix)
+            result.clients.push({
+              client: "axios",
+              origin: baseClient.origin,
+              path: baseClient.path.replace(/\/$/u, "") + suffix,
+              method,
+              evidence: evidence(node, "client"),
+            });
         }
         if (receiver && axios.has(receiver)) {
           const target = endpoint(textOf(node.arguments[0]));
@@ -603,6 +662,39 @@ export function extract(
         });
       }
     }
+  }
+  const bound = new Set(
+    result.imports
+      .filter((i) => i.kind === "static")
+      .flatMap((i) => i.bindings.map((b) => b.local)),
+  );
+  for (const node of nodes) {
+    if (!ts.isIdentifier(node) || !bound.has(node.text) || !unique(node.text))
+      continue;
+    const parent = node.parent;
+    const member =
+      ts.isPropertyAccessExpression(parent) && parent.expression === node
+        ? nameOf(parent.name)
+        : null;
+    const ref = member ? parent : node;
+    const call =
+      ts.isCallExpression(ref.parent) && ref.parent.expression === ref;
+    if (
+      call ||
+      member ||
+      (ts.isTypeReferenceNode(parent) && parent.typeName === node)
+    )
+      (result.uses ??= []).push({
+        local: node.text,
+        member,
+        call,
+        evidence: evidence(node, "import"),
+      });
+  }
+  if (result.imports.some((i) => i.specifier === "mongoose")) {
+    result.database = mongoose.extract(source, nodes, unique, (n) =>
+      evidence(n, "declaration"),
+    );
   }
   return result;
 }

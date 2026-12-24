@@ -1,7 +1,9 @@
+import type { Capture } from "./safe-reader.js";
 import { readRepositoryText } from "./safe-reader.js";
 import { isSensitiveName } from "@stacksentry/discovery";
 
 export interface ArchitecturePolicy {
+  rules?: GovernanceRule[];
   invalid: boolean;
   forbidden: { from: string; to: string }[];
   environmentContracts: { module: string; variables: string[] }[];
@@ -134,12 +136,19 @@ export async function readArchitecturePolicy(
   root: string,
   paths: readonly string[],
   signal?: AbortSignal,
+  capture?: Capture,
 ): Promise<ArchitecturePolicy> {
   const file = "stacksentry.config.json";
   const disabled = { invalid: false, forbidden: [], environmentContracts: [] };
   const invalid = { ...disabled, invalid: true };
   if (!paths.includes(file)) return disabled;
-  const source = await readRepositoryText(root, file, 16 * 1024, signal);
+  const source = await readRepositoryText(
+    root,
+    file,
+    16 * 1024,
+    signal,
+    capture,
+  );
   if (source.status !== "ok") return invalid;
   try {
     const parsed = object(JSON.parse(source.text) as unknown);
@@ -152,6 +161,7 @@ export async function readArchitecturePolicy(
             "enabled",
             "forbiddenPackageDependencies",
             "environmentContracts",
+            "governance",
             "deployment",
           ].includes(key),
       )
@@ -214,11 +224,15 @@ export async function readArchitecturePolicy(
       }
       environmentContracts.push({ module: entry.module, variables });
     }
+    const rules =
+      parsed.governance === undefined ? [] : governance(parsed.governance);
+    if (!rules) return invalid;
     const deployment = Object.hasOwn(parsed, "deployment")
       ? deploymentPolicy(parsed.deployment)
       : undefined;
     if (Object.hasOwn(parsed, "deployment") && !deployment) return invalid;
     return {
+      ...(rules.length ? { rules } : {}),
       invalid: false,
       forbidden,
       environmentContracts,
@@ -227,4 +241,115 @@ export async function readArchitecturePolicy(
   } catch {
     return invalid;
   }
+}
+
+const kinds = [
+  "forbid-package",
+  "allow-package-only",
+  "forbid-layer",
+  "forbid-service",
+  "forbid-cycle",
+  "require-endpoint",
+  "require-variable",
+] as const;
+export interface GovernanceRule {
+  kind: (typeof kinds)[number];
+  scope: string;
+  target: string;
+  severity: "warning" | "info" | "error";
+  rationale: string;
+  suppress?: { reason: string; until?: string };
+}
+function explanation(v: unknown): v is string {
+  return typeof v === "string" && /^[\w .,-]{1,160}$/u.test(v) && !!v.trim();
+}
+export function governance(input: unknown): GovernanceRule[] | undefined {
+  const doc = object(input);
+  if (
+    !doc ||
+    doc.version !== 1 ||
+    Object.keys(doc).length !== 2 ||
+    !Array.isArray(doc.rules) ||
+    doc.rules.length > 64
+  )
+    return;
+  const rules: GovernanceRule[] = [];
+  for (const value of doc.rules as unknown[]) {
+    const r = object(value);
+    if (
+      !r ||
+      Object.keys(r).some(
+        (k) =>
+          ![
+            "kind",
+            "scope",
+            "target",
+            "severity",
+            "rationale",
+            "suppress",
+          ].includes(k),
+      )
+    )
+      return;
+    const kind = kinds.find((k) => k === r.kind);
+    const { scope, target, severity, rationale } = r;
+    if (
+      !kind ||
+      typeof scope !== "string" ||
+      typeof target !== "string" ||
+      scope.length > 512 ||
+      target.length > 512 ||
+      !explanation(rationale) ||
+      (severity !== "warning" && severity !== "error" && severity !== "info")
+    )
+      return;
+    if (
+      kind.includes("package")
+        ? !packageName.test(scope) || !packageName.test(target)
+        : kind === "forbid-service"
+          ? !safeService.test(scope) || !safeService.test(target)
+          : !repositoryPath(scope)
+    )
+      return;
+    if (
+      (kind === "forbid-layer" && !repositoryPath(target)) ||
+      (kind === "forbid-cycle" && target !== "self") ||
+      (kind === "require-variable" &&
+        !/^[A-Z_][A-Z0-9_]{0,127}$/u.test(target)) ||
+      (kind === "require-endpoint" &&
+        !/^(GET|POST|PATCH|PUT|DELETE|OPTIONS|HEAD) \/[\w:/.-]*$/u.test(target))
+    )
+      return;
+    if (
+      rules.some(
+        (previous) =>
+          previous.kind === kind &&
+          previous.scope === scope &&
+          (kind === "allow-package-only" || previous.target === target),
+      )
+    )
+      return;
+    const rule: GovernanceRule = { kind, scope, target, severity, rationale };
+    if (r.suppress !== undefined) {
+      const s = object(r.suppress);
+      if (
+        !s ||
+        !explanation(s.reason) ||
+        Object.keys(s).some((k) => k !== "reason" && k !== "until")
+      )
+        return;
+      const until = s.until;
+      if (
+        until !== undefined &&
+        (typeof until !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}$/u.test(until) ||
+          !Number.isFinite(Date.parse(until)) ||
+          new Date(until).toISOString().slice(0, 10) !== until)
+      )
+        return;
+      rule.suppress = { reason: s.reason, ...(until ? { until } : {}) };
+    }
+    rules.push(rule);
+  }
+  return rules;
 }

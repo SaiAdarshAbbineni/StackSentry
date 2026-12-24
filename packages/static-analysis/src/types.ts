@@ -11,7 +11,12 @@ export interface SourceEvidence {
 
 export type ModuleResolution =
   | { status: "RESOLVED"; target: string; method: "relative" | "alias" }
-  | { status: "RESOLVED"; scope: string; method: "workspace-package" }
+  | {
+      status: "RESOLVED";
+      scope: string;
+      target?: string;
+      method: "workspace-package";
+    }
   | { status: "EXTERNAL" | "BUILTIN" | "UNRESOLVED" | "UNSUPPORTED" }
   | { status: "AMBIGUOUS"; candidates: string[] };
 
@@ -81,6 +86,18 @@ export type ConfigurationIndicator =
 export interface SourceModule {
   path: string;
   declarationFile: boolean;
+  uses?: {
+    local: string;
+    member: string | null;
+    call: boolean;
+    evidence: SourceEvidence;
+  }[];
+  database?: {
+    kind: "model" | "relation" | "operation" | "unsupported";
+    name: string;
+    detail: string;
+    evidence: SourceEvidence;
+  }[];
   imports: ImportReference[];
   exports: ExportReference[];
   declarations: SourceDeclaration[];

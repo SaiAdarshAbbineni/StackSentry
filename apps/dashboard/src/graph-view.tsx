@@ -118,6 +118,7 @@ function Inspector({
       "",
   );
   const [chosenEdge, setChosenEdge] = useState("");
+  const [direction, highlight] = useState("both");
   const [search, setSearch] = useState("");
   const [kind, setKind] = useState("");
   const [relationship, setRelationship] = useState("");
@@ -270,7 +271,7 @@ function Inspector({
             width: 21,
             height: 21,
             color: "#c0cee0",
-            "font-size": 8,
+            "font-size": 11,
             "text-max-width": "90px",
             "text-wrap": "ellipsis",
             "text-margin-y": 8,
@@ -297,7 +298,11 @@ function Inspector({
         },
         {
           selector: ".near",
-          style: { "line-color": "#38cfaf", "target-arrow-color": "#38cfaf" },
+          style: {
+            width: 3,
+            "line-color": "#38cfaf",
+            "target-arrow-color": "#38cfaf",
+          },
         },
       ],
       layout: { name: layout, animate: false, padding: 40 },
@@ -326,10 +331,18 @@ function Inspector({
     cy.elements().removeClass("selected near");
     if (selected) {
       const current = cy.getElementById(selected);
-      current.addClass("selected").connectedEdges().addClass("near");
+      current.addClass("selected");
+      const related =
+        direction === "out"
+          ? current.outgoers()
+          : direction === "in"
+            ? current.incomers()
+            : current.neighborhood();
+      related.edges().addClass("near");
+      related.nodes().addClass("selected");
     }
     if (chosenEdge) cy.getElementById(chosenEdge).addClass("selected");
-  }, [selected, chosenEdge, elements, layout]);
+  }, [selected, chosenEdge, elements, layout, direction]);
 
   const proof = new Map(
     [
@@ -409,6 +422,34 @@ function Inspector({
             <>
               <div className="toolbar">
                 <h2>Graph canvas</h2>
+                <label>
+                  Highlight
+                  <select
+                    value={direction}
+                    onChange={(e) => highlight(e.target.value)}
+                  >
+                    <option value="both">All neighbors</option>
+                    <option value="out">Dependencies</option>
+                    <option value="in">Affected consumers</option>
+                  </select>
+                </label>
+                <button
+                  disabled={!selected}
+                  onClick={() => {
+                    const cy = canvas.current;
+                    if (cy) {
+                      const n = cy.getElementById(selected);
+                      if (n.length) cy.fit(n.closedNeighborhood(), 45);
+                    }
+                  }}
+                >
+                  Focus neighborhood
+                </button>
+                {extra.nodes.length > 0 && (
+                  <button onClick={() => setExtra({ nodes: [], edges: [] })}>
+                    Collapse expansion
+                  </button>
+                )}
                 <div className="row">
                   <button
                     onClick={() =>

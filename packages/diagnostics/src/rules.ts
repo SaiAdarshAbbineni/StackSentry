@@ -1,13 +1,11 @@
+import { expressRoutes, matchesPath } from "@stacksentry/static-analysis";
 import { posix } from "node:path";
 import {
   dependencyCycles,
   graphId,
   sourceEvidenceId,
 } from "@stacksentry/graph";
-import type {
-  ServerIndicator,
-  SourceEvidence,
-} from "@stacksentry/static-analysis";
+import type { SourceEvidence } from "@stacksentry/static-analysis";
 import type {
   DiagnosticInput,
   DiagnosticRule,
@@ -204,17 +202,14 @@ function* http(
 ): Iterable<FindingDetails> {
   if (input.analysis.status !== "completed") return;
   const listeners = new Map<number, Listener[]>();
-  const servers = new Map<string, ServerIndicator[]>();
+  const unsafePorts = new Set<number>();
+  const resolveRoutes = expressRoutes(input.analysis.modules);
   for (const module of input.analysis.modules) {
     if (input.signal?.aborted) return;
-    for (const indicator of module.server) {
-      const id = JSON.stringify([module.path, indicator.binding]);
-      const items = servers.get(id) ?? [];
-      items.push(indicator);
-      servers.set(id, items);
-    }
     for (const reference of module.configuration) {
       if (reference.kind !== "listen-port") continue;
+      if (reference.conditional || reference.host === "unsupported")
+        unsafePorts.add(reference.port);
       const items = listeners.get(reference.port) ?? [];
       items.push({
         path: module.path,
@@ -232,54 +227,7 @@ function* http(
   function routesFor(port: number, listener: Listener): Route[] {
     const cached = cache.get(port);
     if (cached) return cached;
-    const routes: Route[] = [];
-    const unknown = () => {
-      cache.set(port, []);
-      return [];
-    };
-    for (const item of servers.get(
-      JSON.stringify([listener.path, listener.binding]),
-    ) ?? []) {
-      spend();
-      if (
-        item.kind === "unresolved-routing" ||
-        ((item.kind === "route" || item.kind === "mount") &&
-          (!item.path || !simple(item.path)))
-      )
-        return unknown();
-      if (!item.path || !simple(item.path)) continue;
-      if (item.kind === "route" && item.method)
-        routes.push({
-          path: item.path,
-          method: item.method,
-          evidence: [item.evidence],
-        });
-      if (item.kind === "mount" && item.router) {
-        for (const route of servers.get(
-          JSON.stringify([listener.path, item.router]),
-        ) ?? []) {
-          spend();
-          if (
-            route.kind === "unresolved-routing" ||
-            route.kind === "mount" ||
-            (route.kind === "route" && (!route.path || !simple(route.path)))
-          )
-            return unknown();
-          if (
-            route.kind === "route" &&
-            route.path &&
-            route.method &&
-            simple(route.path)
-          ) {
-            routes.push({
-              path: item.path.replace(/\/$/u, "") + route.path,
-              method: route.method,
-              evidence: [item.evidence, route.evidence],
-            });
-          }
-        }
-      }
-    }
+    const { routes } = resolveRoutes(listener.path, listener.binding);
     cache.set(port, routes);
     return routes;
   }
@@ -287,13 +235,19 @@ function* http(
   for (const module of input.analysis.modules) {
     for (const client of module.clients) {
       if (input.signal?.aborted) return;
-      if (!client.origin || !simple(client.path)) continue;
+      if (
+        !client.origin ||
+        !simple(client.path) ||
+        (client.path.endsWith("/") && client.path.length > 1)
+      )
+        continue;
       const match =
         /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(\d+)$/u.exec(
           client.origin,
         );
       if (!match?.[1]) continue;
       const port = Number(match[1]);
+      if (unsafePorts.has(port)) continue;
       const possible = listeners.get(port);
       const listener = possible?.[0];
       if (possible?.length !== 1 || !listener) continue;
@@ -302,7 +256,7 @@ function* http(
       const matching: Route[] = [];
       for (const route of routes) {
         spend();
-        if (route.path === client.path) matching.push(route);
+        if (matchesPath(route.path, client.path)) matching.push(route);
       }
       if (
         mode === "endpoint"

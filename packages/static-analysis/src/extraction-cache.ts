@@ -8,7 +8,7 @@ import type {
 
 // Change the semantics revision when parser options or extraction behavior changes.
 const schema = 1;
-const semantics = 3;
+const semantics = 4;
 const compatibility = JSON.stringify([schema, semantics, ts.version, "Latest"]);
 
 export function fingerprintSource(text: string): string {

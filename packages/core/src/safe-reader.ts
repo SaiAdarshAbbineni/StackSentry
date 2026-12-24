@@ -1,3 +1,12 @@
+import { createHash } from "node:crypto";
+export interface SourceFingerprint {
+  schemaVersion: 1;
+  path: string;
+  sha256: string;
+  identity: string;
+  size: number;
+}
+export type Capture = (file: SourceFingerprint) => void;
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -23,6 +32,7 @@ export async function readRepositoryText(
   path: string,
   maxBytes: number,
   signal?: AbortSignal,
+  capture?: Capture,
 ): Promise<TextReadResult> {
   const segments = path.split("/");
   if (
@@ -120,6 +130,20 @@ export async function readRepositoryText(
         );
         if (/[\p{Cc}]/u.test(text.replace(/[\t\r\n]/gu, "")))
           return { status: "binary" };
+        if (
+          capture &&
+          opened.nlink === 1n &&
+          buffer.length <= 65536 &&
+          Buffer.from(text).equals(buffer)
+        ) {
+          capture({
+            schemaVersion: 1,
+            path,
+            size: buffer.length,
+            sha256: createHash("sha256").update(buffer).digest("hex"),
+            identity: [opened.dev, opened.ino, opened.ctimeNs].join(":"),
+          });
+        }
         return { status: "ok", text };
       } catch {
         return { status: "binary" };

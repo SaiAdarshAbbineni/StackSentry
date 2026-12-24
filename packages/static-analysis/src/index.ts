@@ -10,6 +10,7 @@ import type {
   StaticAnalysisResult,
 } from "./types.js";
 
+export { expressRoutes, matchesPath } from "./routes.js";
 export type * from "./types.js";
 export { ExtractionCache } from "./extraction-cache.js";
 
@@ -139,10 +140,7 @@ export async function analyzeSources(
     return { ...result, status: "cancelled" };
   }
 
-  const { aliases, unsupported } = await loadAliases(
-    input,
-    inventory.has("tsconfig.json"),
-  );
+  const { aliases, unsupported } = await loadAliases(input, inventory);
   if (unsupported) warn("CONFIG_UNSUPPORTED", "tsconfig.json");
   const resolve = makeResolver(input, inventory, aliases);
   if (
@@ -205,11 +203,14 @@ export async function analyzeSources(
     result.statistics.nodes += parsed.nodes;
     const module = parsed.observations;
     const count =
+      module.imports.reduce((sum, i) => sum + i.bindings.length, 0) +
       module.imports.length +
       module.exports.length +
       module.declarations.length +
       module.server.length +
       module.clients.length +
+      (module.uses?.length ?? 0) +
+      (module.database?.length ?? 0) +
       module.configuration.length;
     if (result.statistics.evidence + count > EVIDENCE_LIMIT) {
       warn("SOURCE_LIMIT", path);
@@ -237,7 +238,7 @@ export async function analyzeSources(
       ...module,
       imports: module.imports.map((entry) => ({
         ...entry,
-        resolution: resolve(path, entry.specifier),
+        resolution: resolve(path, entry.specifier, entry.kind),
       })),
     });
     if (stats) stats.resolutionMs += performance.now() - resolveAt;

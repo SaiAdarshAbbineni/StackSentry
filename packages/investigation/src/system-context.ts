@@ -55,6 +55,13 @@ const guides = {
 
 const rules = new Set([
   ...Object.keys(guides),
+  "governance-forbid-package",
+  "governance-allow-package-only",
+  "governance-forbid-layer",
+  "governance-forbid-service",
+  "governance-forbid-cycle",
+  "governance-require-endpoint",
+  "governance-require-variable",
   "compose-published-port-overlap",
 ]);
 
@@ -75,6 +82,22 @@ export function strings(value: unknown): string[] {
     : [];
 }
 
+function portFacts(raw: unknown) {
+  const data = record(raw);
+  const port = (n: unknown): n is number =>
+    typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 65535;
+  if (
+    !data ||
+    !port(data.applicationListener) ||
+    !port(data.containerTarget) ||
+    data.applicationListener === data.containerTarget ||
+    (data.publishedHost !== undefined && !port(data.publishedHost))
+  )
+    return;
+  const { applicationListener, containerTarget, publishedHost } = data;
+  return { applicationListener, containerTarget, publishedHost };
+}
+
 export function systemContext(snapshot: ScanSnapshot) {
   const value = record(snapshot.system);
   if (value?.schemaVersion !== 1) return;
@@ -90,6 +113,15 @@ export function systemContext(snapshot: ScanSnapshot) {
             {
               id: item.id,
               rule: item.ruleId,
+              clientScope:
+                item.clientScope === "internal-service-hostname" ||
+                item.clientScope === "external-client-origin"
+                  ? item.clientScope
+                  : undefined,
+              ports:
+                item.ruleId === "compose-application-target-port-mismatch"
+                  ? portFacts(item.portFacts)
+                  : undefined,
               advisory: item.certainty === "advisory",
               entities: strings(item.entities),
               evidence: strings(item.evidence),
@@ -113,12 +145,26 @@ export interface FixPlan {
   evidence: string;
 }
 
-export function fixPlan(rule: string, evidence: string): FixPlan | undefined {
+export function fixPlan(
+  rule: string,
+  evidence: string,
+  ports?: ReturnType<typeof portFacts>,
+): FixPlan | undefined {
   if (!Object.hasOwn(guides, rule)) return;
   const [correction, reason, expectedImpact, risks, validation] =
     guides[rule as keyof typeof guides];
   return {
-    correction,
+    correction: ports?.publishedHost
+      ? "After confirming the intended listener, change the TCP mapping from " +
+        ports.publishedHost +
+        ":" +
+        ports.containerTarget +
+        " to " +
+        ports.publishedHost +
+        ":" +
+        ports.applicationListener +
+        " while preserving the host binding."
+      : correction,
     reason,
     expectedImpact,
     risks,

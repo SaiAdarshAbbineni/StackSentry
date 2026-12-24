@@ -357,6 +357,7 @@ export function SystemView({
         )}
       </section>
       <section className="panel">
+        <AdvancedView key={scanId} api={api} prefix={prefix} />
         <h2>Relationships</h2>
         {relationships.isPending && <p role="status">Loading relationships…</p>}
         {relationships.isError && (
@@ -554,5 +555,130 @@ export function SystemView({
         </section>
       )}
     </>
+  );
+}
+
+export function AdvancedView({
+  api,
+  prefix,
+  initial,
+}: {
+  api: Api;
+  prefix: string;
+  initial?: string;
+}) {
+  const [kind, setKind] = useState(initial ?? "module"),
+    [term, search] = useState(""),
+    [offset, page] = useState(0),
+    [open, toggle] = useState(!!initial);
+  const result = useQuery({
+    queryKey: [prefix, "advanced", kind, term, offset],
+    enabled: open,
+    retry: false,
+    queryFn: () =>
+      api(
+        prefix +
+          "/advanced?kind=" +
+          kind +
+          "&search=" +
+          encodeURIComponent(term) +
+          "&offset=" +
+          offset,
+        (v) => {
+          const data = object(v);
+          return {
+            partial: boolean(data.partial),
+            total: number(data.total),
+            next: paging(data),
+            items: list(data.items, object),
+          };
+        },
+      ),
+  });
+  return (
+    <details open={open} onToggle={(e) => toggle(e.currentTarget.open)}>
+      <summary>Advanced architecture</summary>
+      <p>
+        Static evidence only. Review unresolved mappings before assuming a
+        dependency. Isolated correction supports eligible Compose target ports
+        only.
+      </p>
+      <label>
+        Observation type
+        <select
+          value={kind}
+          onChange={(e) => {
+            setKind(e.target.value);
+            page(0);
+          }}
+        >
+          {Object.entries({
+            module: "Module resolution",
+            symbol: "Symbols and calls",
+            endpoint: "API endpoints",
+            client: "HTTP clients",
+            database: "Database models and operations",
+            configuration: "Configuration references",
+            policy: "Policy decisions",
+            metric: "Coupling and potential impact",
+            adapter: "Adapter coverage",
+          }).map(([key, label]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Filter by module or observation
+        <input
+          type="search"
+          maxLength={120}
+          value={term}
+          onChange={(e) => {
+            search(e.target.value);
+            page(0);
+          }}
+        />
+      </label>
+      {result.isError ? (
+        <p role="alert">
+          Unavailable for this scan. Check access or run a full scan.
+        </p>
+      ) : result.data ? (
+        <>
+          <p>
+            {result.data.total} records ·{" "}
+            {result.data.partial ? "Partial scan" : "Within scan limits"}
+          </p>
+          {result.data.total === 0 && (
+            <p className="muted">
+              No matching observations. Check another type or review adapter
+              coverage.
+            </p>
+          )}
+          <ul className="observations">
+            {result.data.items.map((row, i) => (
+              <li key={i}>
+                <strong>{string(row.label)}</strong> {string(row.target)}
+                <br />
+                <code>{coordinates(row)}</code> · {string(row.state)} ·{" "}
+                {string(row.reason)}
+              </li>
+            ))}
+          </ul>
+          {offset > 0 && (
+            <button onClick={() => page(offset - 25)}>
+              Previous observations
+            </button>
+          )}
+          {result.data.next !== null && (
+            <button onClick={() => page(offset + 25)}>More observations</button>
+          )}
+        </>
+      ) : (
+        <p>Loading observations…</p>
+      )}
+    </details>
   );
 }

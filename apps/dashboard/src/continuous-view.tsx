@@ -263,6 +263,12 @@ export function Changes({
       {(diff.error || history.error) && (
         <p role="alert">{(diff.error ?? history.error)?.message}</p>
       )}
+      {diff.data && (
+        <p className="muted">
+          Removed observations may reflect changed coverage or missing source
+          files. Check evidence before treating a finding as resolved.
+        </p>
+      )}
       {diff.data?.reason && <p className="notice">{diff.data.reason}</p>}
       {diff.data?.status === "complete" && before !== after && (
         <button

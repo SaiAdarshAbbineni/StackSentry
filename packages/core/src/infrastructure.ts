@@ -1,3 +1,4 @@
+import type { Capture } from "./safe-reader.js";
 import { Composer, isMap, isScalar, isSeq, LineCounter, Parser } from "yaml";
 import { isIP } from "node:net";
 import { posix } from "node:path";
@@ -35,6 +36,7 @@ export interface ComposeService {
   startupOverride?: true;
 }
 export interface Deployment {
+  environmentOnly?: true;
   file: string;
   complete: boolean;
   services: ComposeService[];
@@ -244,6 +246,8 @@ export function parseCompose(
     };
     let complete =
       map.items.length <= 64 && field(root, "include") === undefined;
+    let environmentOnly =
+      isMap(root) && root.items.length === 1 && map.items.length > 0;
     const services: ComposeService[] = [];
     for (const { key, value: service } of map.items.slice(0, 64)) {
       const label = name(value(key));
@@ -260,6 +264,21 @@ export function parseCompose(
           ? dependencies.items
           : [];
       const environment = field(service, "environment");
+      if (
+        service.items.length !== 1 ||
+        !isMap(environment) ||
+        !environment.items.length ||
+        !environment.items.every(({ key, value: item }) => {
+          const label = value(key);
+          return (
+            typeof label === "string" &&
+            variableName.test(label) &&
+            isScalar(item) &&
+            value(item) !== null
+          );
+        })
+      )
+        environmentOnly = false;
       const environmentNames: unknown[] = isMap(environment)
         ? environment.items.map(({ key }) => value(key))
         : isSeq(environment)
@@ -437,6 +456,9 @@ export function parseCompose(
     return {
       file,
       complete,
+      ...(complete && environmentOnly
+        ? { environmentOnly: true as const }
+        : {}),
       services,
       networks: keys(field(root, "networks")).slice(0, 64),
       volumes: keys(field(root, "volumes")).slice(0, 64),
@@ -543,6 +565,7 @@ export async function analyzeInfrastructure(
   root: string,
   paths: readonly string[],
   signal?: AbortSignal,
+  capture?: Capture,
 ): Promise<Infrastructure> {
   const started = performance.now();
   const report: Infrastructure = {
@@ -562,7 +585,13 @@ export async function analyzeInfrastructure(
     report.warnings.push({ code: "INFRA_FILE_LIMIT", file: "." });
   for (const file of candidates.slice(0, 32)) {
     if (signal?.aborted) break;
-    const read = await readRepositoryText(root, file, 64 * 1024, signal);
+    const read = await readRepositoryText(
+      root,
+      file,
+      64 * 1024,
+      signal,
+      capture,
+    );
     if (read.status !== "ok") {
       report.warnings.push({ code: "INFRA_READ_UNAVAILABLE", file });
       continue;

@@ -8,5 +8,6 @@ packages:
   - packages/storage
   - packages/jobs
   - packages/investigation
+  - packages/runtime-intelligence
   - apps/server
   - apps/dashboard

@@ -20,7 +20,11 @@ Use this directory to record architectural decisions and the reasoning behind th
 - [ADR 0016. System-scoped investigation and fix planning](0016-system-investigation-planning.md) is proposed.
 
 - [ADR 0017. Local structured inference and authorized comparison](0017-local-structured-inference.md) is proposed.
-- [ADR 0018. Runtime observation sessions](0018-runtime-observation-sessions.md) is proposed.
+- [ADR 0018. Runtime observation sessions](0018-runtime-observation-sessions.md) is accepted.
+- [ADR 0019. Exact single-file remediation](0019-isolated-remediation.md) is accepted for isolated writes and static verification only.
+- [ADR 0020. Bounded advanced observations](0020-advanced-static-observations.md) is accepted.
+- [ADR 0021. Local developer workflows](0021-developer-workflows.md) is accepted.
+- [ADR 0022. Dashboard review and evidence handoff](0022-dashboard-review.md) is proposed.
 
 ## Proposed convention
 

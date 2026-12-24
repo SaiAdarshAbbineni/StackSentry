@@ -1,3 +1,6 @@
+export { observe, review, input, publicFile } from "./review.js";
+export type { Review, ReviewInput } from "./review.js";
+export { readArchitecturePolicy } from "./system-policy.js";
 export const workspaceName: string = "@stacksentry/core";
 export { scanRepository } from "./scan.js";
 export type {
@@ -23,7 +26,7 @@ export type {
 } from "./system-types.js";
 export type { RepositoryProfile } from "./repository-profile.js";
 export { readRepositoryText } from "./safe-reader.js";
-export type { TextReadResult } from "./safe-reader.js";
+export type { SourceFingerprint, TextReadResult } from "./safe-reader.js";
 export { discoverRepository, DiscoveryError } from "@stacksentry/discovery";
 export { isIgnoredDirectory, isSensitiveName } from "@stacksentry/discovery";
 export type {

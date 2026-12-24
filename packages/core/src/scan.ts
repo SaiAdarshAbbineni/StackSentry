@@ -1,3 +1,4 @@
+import type { SourceFingerprint } from "./safe-reader.js";
 import { runDiagnostics } from "@stacksentry/diagnostics";
 import type { DiagnosticResult } from "@stacksentry/diagnostics";
 import { buildArchitectureGraph } from "@stacksentry/graph";
@@ -42,6 +43,7 @@ export interface ScanOptions extends Omit<DiscoveryOptions, "directoryIgnore"> {
 }
 
 export interface ScanReport {
+  fingerprints?: SourceFingerprint[];
   schemaVersion: 1;
   status: AnalysisStatus | "failed";
   stages: StageResult[];
@@ -68,6 +70,16 @@ export async function scanRepository(
     refreshExtractionCache,
     ...discoveryOptions
   } = options;
+  const fingerprints: NonNullable<ScanReport["fingerprints"]> = [];
+  const capture = (file: (typeof fingerprints)[number]) => {
+    if (
+      fingerprints.length < 128 &&
+      /^(?:compose\.ya?ml|stacksentry\.config\.json|[a-zA-Z][a-zA-Z0-9_-]{0,63}\.[jt]s)$/u.test(
+        file.path,
+      )
+    )
+      fingerprints.push(file);
+  };
   const stages: StageResult[] = [];
   const failures: ScanReport["warnings"] = [];
   let current: ScanStage = "discovery";
@@ -129,6 +141,7 @@ export async function scanRepository(
         signal,
         extractionCache,
         refreshExtractionCache,
+        capture,
       );
       finish(staticAnalysis.status);
     } catch (error) {
@@ -151,8 +164,8 @@ export async function scanRepository(
         if (graph.status !== "cancelled" && !signal?.aborted) {
           const paths = profile.files.map(({ path }) => path);
           const [infrastructure, policy] = await Promise.all([
-            analyzeInfrastructure(profile.root, paths, signal),
-            readArchitecturePolicy(profile.root, paths, signal),
+            analyzeInfrastructure(profile.root, paths, signal, capture),
+            readArchitecturePolicy(profile.root, paths, signal, capture),
           ]);
           system = deriveSystem(
             graph,
@@ -244,6 +257,15 @@ export async function scanRepository(
       : null,
     diagnostics,
     ...(system ? { system } : {}),
+    ...(system?.findings.some((f) => f.portFacts)
+      ? { fingerprints }
+      : fingerprints.some((file) => file.path === "stacksentry.config.json")
+        ? {
+            fingerprints: fingerprints.filter(
+              (file) => file.path === "stacksentry.config.json",
+            ),
+          }
+        : {}),
     evidence: [...evidence.values()],
     warnings,
     warningCount:

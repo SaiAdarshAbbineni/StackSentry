@@ -248,7 +248,7 @@ try {
   await page.getByRole("button", { name: "Investigate", exact: true }).click();
   await page.getByText("The fixture contains a static finding.").waitFor();
   await page
-    .getByText(/Model tool requests: get_supporting_evidence/)
+    .getByText(/Investigation tools: get_supporting_evidence/)
     .waitFor();
   await page
     .getByLabel("Question", { exact: true })

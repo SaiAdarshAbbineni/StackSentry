@@ -1,3 +1,6 @@
+import { registerRuntime } from "./runtime.js";
+import { RuntimeError } from "@stacksentry/runtime-intelligence";
+import { registerRemediation } from "./remediation.js";
 import Fastify from "fastify";
 import { InvestigationError } from "@stacksentry/investigation";
 import type { InvestigationProvider } from "@stacksentry/investigation";
@@ -12,6 +15,13 @@ import type {
 } from "@stacksentry/storage";
 import type { ScanScheduler } from "@stacksentry/jobs";
 import { registerEvents } from "./events.js";
+import {
+  readArchitecturePolicy,
+  observe,
+  review,
+  publicFile,
+} from "@stacksentry/core";
+import type { ReviewInput } from "@stacksentry/core";
 import { restoreGraph } from "./graph-view.js";
 import { registerInvestigations } from "./investigations.js";
 import { registerMonitoring, RepositoryMonitoring } from "./monitoring.js";
@@ -20,6 +30,7 @@ import { registerSystemView } from "./system-view.js";
 import { ApiError, checkToken, localDirectory, within } from "./security.js";
 import * as schema from "./schemas.js";
 
+import { registerGitReview } from "./git-review.js";
 const api = "/api/v1";
 type Id = { id: string };
 type NodeId = Id & { nodeId: string };
@@ -30,6 +41,8 @@ export interface LocalApiOptions {
   jobs: ScanScheduler;
   token: string;
   allowedRoots: readonly string[];
+  demoRoot?: string;
+  enableGit?: boolean;
   port: number;
   investigationProvider?: InvestigationProvider;
   investigationContextBytes?: number;
@@ -40,6 +53,8 @@ export function createLocalApi({
   jobs,
   token,
   allowedRoots,
+  demoRoot,
+  enableGit = false,
   port,
   investigationProvider,
   investigationContextBytes = 12_000,
@@ -106,6 +121,8 @@ export function createLocalApi({
         ? error.statusCode
         : undefined;
     if (error instanceof ApiError) safe = error;
+    else if (error instanceof RuntimeError)
+      safe = new ApiError(error.status, "RUNTIME_INVALID", error.message);
     else if (error instanceof InvestigationError) {
       const statuses = {
         INVALID: 400,
@@ -211,6 +228,102 @@ export function createLocalApi({
         "This scan is outside the currently authorized repository roots.",
       );
   }
+  function authorizeLocal(id: string) {
+    authorizeInvestigation(id);
+    const repo = storage.getRepository(storedScan(id).repositoryId);
+    if (!repo || localDirectory(repo.root) !== repo.root)
+      throw new ApiError(
+        403,
+        "PATH_DENIED",
+        "Reauthorize the original directory.",
+      );
+  }
+  app.get<{ Params: Id; Querystring: { file?: string } }>(
+    api + "/scans/:id/review",
+    {
+      schema: {
+        params: schema.idParams,
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            file: { type: "string", minLength: 1, maxLength: 360 },
+          },
+        },
+      },
+    },
+    ({ params: { id }, query: { file } }) => {
+      authorizeLocal(id);
+      const { repositoryId } = storedScan(id);
+      if (storage.listScans({ repositoryId, limit: 1 })[0]?.id !== id)
+        throw new ApiError(409, "CONFLICT", "Rescan to use current evidence.");
+      const value = snapshot(id);
+      const data = observe({
+        status: value.report.status,
+        graph: restoreGraph(value).serialize(),
+        findings: value.findings as unknown as ReviewInput["findings"],
+        evidence: value.evidence as unknown as ReviewInput["evidence"],
+        ...(value.system
+          ? { system: value.system as NonNullable<ReviewInput["system"]> }
+          : {}),
+      });
+      if (file && (publicFile(file) !== file || !data.modules.has(file)))
+        throw new ApiError(409, "CONFLICT", "Select an analyzed module.");
+      const result = review(data, undefined, file ? [file] : []);
+      if (result.findings.length > 200) {
+        result.coverage = "partial";
+        result.findings.length = 200;
+      }
+      return result;
+    },
+  );
+  app.post<{ Params: Id; Body: { consent: true } }>(
+    api + "/scans/:id/policy-review",
+    {
+      schema: {
+        params: schema.idParams,
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["consent"],
+          properties: { consent: { const: true } },
+        },
+      },
+    },
+    async ({ params: { id } }) => {
+      authorizeLocal(id);
+      const { repositoryId } = storedScan(id);
+      const repo = storage.getRepository(repositoryId);
+      if (!repo || storage.listScans({ repositoryId, limit: 1 })[0]?.id !== id)
+        throw new ApiError(409, "CONFLICT", "Select the latest scan.");
+      const fingerprints: unknown = snapshot(id).fingerprints;
+      const source = Array.isArray(fingerprints)
+        ? (
+            fingerprints as { path: string; identity: string; sha256: string }[]
+          ).find((f) => f.path === "stacksentry.config.json")
+        : undefined;
+      if (!source) throw new ApiError(404, "NO_POLICY", "Policy unavailable.");
+      let current = false;
+      const policy = await readArchitecturePolicy(
+        repo.root,
+        [source.path],
+        undefined,
+        (f) => {
+          current =
+            f.identity === source.identity && f.sha256 === source.sha256;
+        },
+      );
+      if (!current || policy.invalid)
+        throw new ApiError(409, "CONFLICT", "Policy changed or invalid.");
+      return {
+        rules: policy.rules ?? [],
+        forbidden: policy.forbidden,
+        contracts: policy.environmentContracts,
+      };
+    },
+  );
+  registerRemediation(app, storage, authorizeLocal);
+  registerRuntime(app, storage, authorizeLocal, investigationProvider);
   registerSystemView(
     app,
     (id) => {
@@ -235,6 +348,24 @@ export function createLocalApi({
       );
     return repository;
   });
+  app.get(api + "/workspace", (_request, reply) =>
+    reply.header("Cache-Control", "no-store").send({
+      roots,
+      enableGit,
+      demo: demoRoot && roots.includes(demoRoot) ? demoRoot : null,
+    }),
+  );
+  if (enableGit)
+    registerGitReview(app, (id) => {
+      const repo = storage.getRepository(id);
+      if (
+        !repo ||
+        !roots.some((root) => within(root, repo.root)) ||
+        localDirectory(repo.root) !== repo.root
+      )
+        throw new ApiError(403, "PATH_DENIED", "Reauthorize the repository.");
+      return repo.root;
+    });
   registerMonitoring(app, monitoring);
   app.addHook("preClose", (done) => {
     monitoring.close();

@@ -4,11 +4,21 @@
 
 A dependency graph can tell you what imports what. It takes more context to explain why a Compose service forwards traffic to the wrong port, which app a client intends to reach, or what changed after a fix. StackSentry reads JavaScript, TypeScript, package manifests, and supported Docker configuration to help engineers answer those questions from one local workspace.
 
-[Run the five-minute demo](docs/demo-guide.md) · [Read the architecture](docs/architecture/system-intelligence.md) · [Interview guide](docs/interview-guide.md)
+[Start the disposable local demo](docs/engineering/product-experience-walkthrough.md) · [Guided investigation](docs/demo-guide.md) · [Read the architecture](docs/architecture/system-intelligence.md) · [Interview guide](docs/interview-guide.md)
 
-![StackSentry system view showing a demo Express application, packages, Dockerfile and Compose deployment](docs/assets/screenshots/architecture.png)
+![Overview showing the Compose target and application listener from the synthetic demo](docs/assets/product/after/overview.png)
+
+After a frozen install and build, run `node tools/start-demo.mjs`. Open the printed loopback address, paste the private token from its file and select **Register and scan demo**. Ctrl+C removes the temporary copy on orderly shutdown. No AI setup is required. See [local verification](docs/engineering/product-experience-execution.md) and [proposed release scope](docs/engineering/v1-release-scope.md).
+
+## Review changes locally
+
+After building, run `node apps/cli/dist/index.js policy check . --strict --format json` in this authorized checkout. For a Git comparison, supply `--base` with a full commit ID. A failed policy gate returns 1. Use `export` for reports without the threshold gate. Legacy full scan JSON is for local use.
+
+[CLI contract](docs/specifications/cli-contract.md) · [Git, CI and VS Code walkthrough](docs/engineering/developer-integration-walkthrough.md) · [M13 checkpoint](docs/engineering/checkpoint-m13.md)
 
 ## What you can do
+
+- [Explore advanced architecture](docs/engineering/advanced-intelligence-walkthrough.md) on a fresh scan. Inspect module resolution, re-exported symbols, mounted Express endpoints, Mongoose declarations, policy decisions and bounded impact estimates. [Coverage and limits](docs/specifications/advanced-intelligence.md)
 
 - Explore application and package boundaries, source modules, dependencies, routes, and declared infrastructure.
 - Trace deterministic findings to source or configuration coordinates. Follow bounded dependency paths and inspect potential impact.
@@ -110,4 +120,8 @@ The [completion roadmap](docs/engineering/product-completion-roadmap.md) tracks 
 
 ## Roadmap
 
-Broader static configuration support, stronger containment, and deeper diagnostic evaluation are open engineering work. Runtime instrumentation and controlled remediation are future capabilities. StackSentry is under active development. License selection is pending.
+Broader static configuration support, stronger containment, and deeper diagnostic evaluation are open engineering work. The [isolated remediation walkthrough](docs/engineering/remediation-walkthrough.md) covers a single Compose target correction with a reviewed unified diff, explicit approval, static verification and rollback. Automatic instrumentation, edits to original files and target command execution remain outside scope. StackSentry is under active development. License selection is pending.
+
+## Runtime observations
+
+Select a completed scan and open **Runtime** to authorize an expiring session, import sanitized HTTP trace metadata, compare directed paths with declared service communication and inspect cited findings. Local inference is optional. The [walkthrough](docs/engineering/runtime-intelligence-walkthrough.md) uses synthetic traces. Review the [accepted input subset](docs/specifications/runtime-intelligence.md) before importing anything. No application execution, network capture or hosted runtime processing is involved.

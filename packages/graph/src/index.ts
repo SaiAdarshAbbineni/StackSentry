@@ -166,6 +166,18 @@ export function buildArchitectureGraph(input: GraphInput): ArchitectureGraph {
       if (limited || cancelled()) break;
       let to: string;
       if (reference.resolution.status === "RESOLVED") {
+        if (
+          reference.resolution.method === "workspace-package" &&
+          reference.resolution.target
+        )
+          edge(
+            reference.kind === "re-export" ? "RE_EXPORTS" : "IMPORTS",
+            from,
+            graphId("PACKAGE", reference.resolution.scope),
+            "inferred",
+            sourceEvidence(reference.evidence),
+            reference.typeOnly,
+          );
         to =
           "target" in reference.resolution
             ? moduleNode(reference.resolution.target)

@@ -29,7 +29,17 @@ import { InvestigateView } from "./investigate-view.js";
 import { Changes, Monitoring } from "./continuous-view.js";
 import { SystemView } from "./system-view.js";
 import type { InvestigationFocus } from "./investigate-view.js";
+import { RuntimeView } from "./runtime-view.js";
+import { Theme, Icon } from "./navigation.js";
+import {
+  SystemIssues,
+  GitReview,
+  PolicyDetails,
+  Locations,
+} from "./review-view.js";
+import { AdvancedView } from "./system-view.js";
 import "./style.css";
+import "./experience.css";
 
 const GraphView = lazy(() =>
   import("./graph-view.js").then(({ GraphView }) => ({ default: GraphView })),
@@ -40,9 +50,13 @@ const navigation = [
   ["overview", "Overview"],
   ["graph", "Architecture"],
   ["dependencies", "Dependencies"],
+  ["apis", "APIs and data"],
+  ["runtime", "Runtime"],
   ["diagnostics", "Diagnostics"],
   ["impact", "Impact analysis"],
   ["investigate", "Investigate"],
+  ["remediation", "Remediation"],
+  ["policies", "Policies"],
   ["changes", "Architecture changes"],
   ["history", "Scan history"],
   ["settings", "Settings"],
@@ -117,6 +131,7 @@ function Auth() {
         <Workspace
           token={token}
           exit={() => {
+            window.history.replaceState(null, "");
             client.clear();
             setToken("");
           }}
@@ -127,9 +142,11 @@ function Auth() {
     <main className="login">
       <section className="panel auth-panel">
         <Brand />
+        <p className="eyebrow login-tag">Local architecture intelligence</p>
         <h1>Connect to your workspace</h1>
         <p className="muted">
-          Enter the token from your local StackSentry token file.
+          Use the token from your private local file. You’ll choose an
+          authorized repository next. No model is required.
         </p>
         <form
           onSubmit={(event) => {
@@ -152,7 +169,24 @@ function Auth() {
             Connect
           </button>
         </form>
-        {connectionError && <p role="alert">{connectionError}</p>}
+        {connectionError && (
+          <>
+            <p role="alert">{connectionError}</p>
+            <p>
+              Confirm the service is running on this port and use the current
+              token file.
+            </p>
+          </>
+        )}
+        <details>
+          <summary>First time here?</summary>
+          <p>
+            Start the built-in demo with <code>node tools/start-demo.mjs</code>{" "}
+            from the built checkout. Open the private file shown by the
+            launcher. Tokens stay in memory until refresh or disconnect.
+          </p>
+        </details>
+        <Theme />
       </section>
     </main>
   );
@@ -162,7 +196,17 @@ function Brand() {
   return (
     <div className="brand">
       <span aria-hidden="true" className="brand-mark">
-        S
+        <svg
+          viewBox="0 0 24 24"
+          width="24"
+          height="24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinejoin="round"
+        >
+          <path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5" />
+        </svg>
       </span>
       <strong>StackSentry</strong>
     </div>
@@ -225,8 +269,32 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
   const client = useQueryClient();
   const [view, setView] = useState(readView);
   const [navigationCollapsed, setNavigationCollapsed] = useState(false);
-  const [repo, setRepo] = useState("");
-  const [selected, setSelected] = useState("");
+  const workspace = useQuery({
+    queryKey: ["access"],
+    queryFn: () =>
+      api("/workspace", (v) => {
+        const w = object(v);
+        return {
+          roots: list(w.roots, string),
+          demo: typeof w.demo === "string" ? w.demo : null,
+          git: boolean(w.enableGit),
+        };
+      }),
+  });
+  const demo = workspace.data?.demo;
+  useEffect(() => {
+    if (window.location.hash) document.getElementById("content")?.focus();
+  }, [view]);
+  const previous: unknown = window.history.state;
+  const saved = (key: string) => {
+    const v =
+      previous && typeof previous === "object"
+        ? (Reflect.get(previous, key) as unknown)
+        : null;
+    return typeof v === "string" && /^[0-9a-f-]{36}$/u.test(v) ? v : "";
+  };
+  const [repo, setRepo] = useState(() => saved("repo"));
+  const [selected, setSelected] = useState(() => saved("scan"));
   const [focus, setFocus] = useState("");
   const [detailedScan, setDetailedScan] = useState("");
   const [findingFocus, setFindingFocus] = useState("");
@@ -277,7 +345,19 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
     refetchInterval: (query) =>
       query.state.data && active(query.state.data.status) ? 1200 : false,
   });
-  const job = chosen.data;
+  const job =
+    chosen.data?.repositoryId === repoId && registration.data
+      ? chosen.data
+      : undefined;
+  useEffect(() => {
+    if (job) window.history.replaceState({ repo: repoId, scan: job.id }, "");
+  }, [job, repoId, view]);
+  useEffect(() => {
+    if (registration.error && repo) {
+      setRepo("");
+      setSelected("");
+    } else if (chosen.error && selected) setSelected("");
+  }, [registration.error, repo, chosen.error, selected]);
   const inFlight =
     history.data?.items.find(({ status }) => active(status)) ??
     (job && active(job.status) ? job : undefined);
@@ -323,6 +403,27 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
       go("overview");
     },
   });
+  const tryDemo = useMutation({
+    mutationFn: async () => {
+      if (!demo) throw new Error("Start the local demo service first.");
+      const r =
+        repositories.data?.find((item) => item.root === demo) ??
+        (await api("/repositories", repository, {
+          method: "POST",
+          body: JSON.stringify({ root: demo }),
+        }));
+      selectRepo(r.id);
+      return api("/scans", scan, {
+        method: "POST",
+        body: JSON.stringify({ repositoryId: r.id, mode: "full" }),
+      });
+    },
+    onSuccess: (result) => {
+      setSelected(result.id);
+      refresh();
+      go("overview");
+    },
+  });
   const cancel = useMutation({
     mutationFn: (id: string) =>
       api(`/scans/${id}/cancel`, scan, { method: "POST" }),
@@ -349,7 +450,16 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
     setQuestionFocus({ ...selection, scanId: job.id });
     go("investigate");
   };
+  const openSystem = (systemFindingId: string) =>
+    investigate({
+      systemFindingId,
+      category: "remediation",
+      question:
+        "Explain this finding, consider alternative explanations and suggest a correction supported by the snapshot.",
+    });
   const errors = [
+    tryDemo.error,
+    workspace.error,
     repositories.error,
     registration.error,
     history.error,
@@ -391,18 +501,28 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
             <a
               key={id}
               href={"#" + id}
+              data-section={
+                id === "repositories"
+                  ? "Workspace"
+                  : id === "graph"
+                    ? "Explore"
+                    : id === "diagnostics"
+                      ? "Review"
+                      : id === "history"
+                        ? "Manage"
+                        : undefined
+              }
               aria-label={label}
               title={label}
               aria-current={view === id ? "page" : undefined}
               onClick={() => setFocus("")}
             >
-              <span className="nav-short" aria-hidden="true">
-                {label.slice(0, 2)}
-              </span>
+              <Icon name={id} />
               <span className="nav-label">{label}</span>
             </a>
           ))}
         </nav>
+        <Theme />
         <div className="session">
           <span className="session-label">
             <i /> Local session
@@ -415,6 +535,15 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
       <main id="content" className="workspace" tabIndex={-1}>
         <header className="page-head">
           <div>
+            <div className="crumb">
+              <a href="#repositories">Workspace</a> /{" "}
+              {registration.data
+                ? repositoryName(registration.data.root)
+                : "Local"}{" "}
+              {demo && registration.data?.root === demo && (
+                <span className="badge">Synthetic demo</span>
+              )}
+            </div>
             <h1>{selectedTitle}</h1>
           </div>
           <div className="row">
@@ -451,7 +580,40 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
                 ))}
               </select>
             </label>
-            {job && <Badge value={job.status} />}
+            {job && (
+              <>
+                <label className="repository-picker">
+                  Snapshot
+                  <select
+                    value={scanId}
+                    onChange={(e) => {
+                      setSelected(e.target.value);
+                      setFocus("");
+                      setQuestionFocus(undefined);
+                      setFindingFocus("");
+                    }}
+                  >
+                    {(history.data?.items.some((s) => s.id === scanId)
+                      ? history.data.items
+                      : [job, ...(history.data?.items ?? [])]
+                    ).map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {displayDate(s.createdAt)} · {s.status.toLowerCase()}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <Badge value={job.status} />
+                {(cursor !== null || history.data?.items[0]?.id !== job.id) && (
+                  <strong>Historical snapshot</strong>
+                )}
+              </>
+            )}
+            {!job && !history.isLoading && (
+              <span className="muted">
+                Start a full scan to create a snapshot.
+              </span>
+            )}
           </div>
         )}
         {view === "repositories" && registration.data && (
@@ -468,8 +630,16 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
           />
         )}
         {view === "changes" && repoId && (
+          <GitReview
+            key={"git:" + repoId}
+            repo={repoId}
+            api={api}
+            enabled={!!workspace.data?.git}
+          />
+        )}
+        {view === "changes" && repoId && (
           <Changes
-            key={repoId}
+            key={"changes:" + repoId}
             api={api}
             repo={repoId}
             inspect={(id, node) => {
@@ -510,8 +680,30 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
         )}
         {view === "repositories" && (
           <>
+            {demo && (
+              <section className="panel demo">
+                <h2>Synthetic system demo</h2>
+                <p>
+                  Explore a web app, an API and a Compose port mismatch in a
+                  temporary copy. The local service discards the demo on
+                  shutdown.
+                </p>
+                <button
+                  className="primary"
+                  disabled={tryDemo.isPending || !!inFlight}
+                  onClick={() => tryDemo.mutate()}
+                >
+                  Register and scan demo
+                </button>
+              </section>
+            )}
             <section className="panel">
               <h2>Register a local repository</h2>
+              <p className="muted">
+                Choose a directory under an allowed root. Registration stores
+                the path locally. Starting a scan authorizes bounded static
+                inspection.
+              </p>
               <form className="row register" onSubmit={submitRepo}>
                 <label>
                   Absolute repository path
@@ -587,7 +779,52 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
           </>
         )}
         {view === "overview" &&
-          (job ? <Overview key={job.id} api={api} job={job} /> : <Empty />)}
+          (job ? (
+            <Overview key={job.id} open={openSystem} api={api} job={job} />
+          ) : (
+            <Empty />
+          ))}
+        {(view === "apis" || view === "policies") &&
+          (job && canRead ? (
+            <>
+              {view === "policies" && (
+                <PolicyDetails key={job.id} api={api} id={job.id} />
+              )}
+              <section className="panel">
+                <AdvancedView
+                  key={job.id + view}
+                  api={api}
+                  prefix={"/scans/" + job.id + "/system"}
+                  initial={view === "apis" ? "endpoint" : "policy"}
+                />
+              </section>
+            </>
+          ) : (
+            <Empty job={job} />
+          ))}
+        {(view === "diagnostics" || view === "remediation") &&
+          canRead &&
+          job && (
+            <SystemIssues
+              key={job.id + view}
+              api={api}
+              id={job.id}
+              mode={view}
+              open={openSystem}
+            />
+          )}
+        {view === "remediation" && (!job || !canRead) && <Empty job={job} />}
+        {view === "remediation" && canRead && (
+          <section className="panel">
+            <h2>Isolated changes only</h2>
+            <p>
+              Open a port finding, inspect the evidence, then review the
+              proposed diff. Explicit approval applies only to the temporary
+              inputs. Compare static results and retain or roll back the
+              isolated copy.
+            </p>
+          </section>
+        )}
         {(view === "graph" || view === "dependencies" || view === "impact") &&
           (canRead && job ? (
             <>
@@ -701,6 +938,12 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
           ) : (
             <Empty job={job} />
           ))}
+        {view === "runtime" &&
+          (job?.status === "COMPLETED" ? (
+            <RuntimeView key={job.id} api={api} job={job} />
+          ) : (
+            <p>Select a completed scan first.</p>
+          ))}
         {view === "history" && (
           <section className="panel">
             <h2>Stored scans</h2>
@@ -764,6 +1007,29 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
         {view === "settings" && (
           <section className="panel">
             <h2>Local access</h2>
+            <details>
+              <summary>
+                Authorized roots ({workspace.data?.roots.length ?? 0})
+              </summary>
+              {workspace.data?.roots.map((root) => (
+                <p key={root}>
+                  <code>{root}</code>
+                </p>
+              ))}
+            </details>
+            <h3>Analysis and retention</h3>
+            <p>
+              At most 2,000 sources per scan. Delete individual snapshots in{" "}
+              <a href="#history">history</a> or remove a registration in the
+              workspace. Monitoring is opt-in per repository.
+            </p>
+            <h3>AI and disclosure</h3>
+            <p>
+              Configure the service provider at startup. Check availability in{" "}
+              <a href="#investigate">Investigate</a>. Hosted evidence requires
+              approval of the exact payload. Git comparison is{" "}
+              {workspace.data?.git ? "enabled with explicit consent" : "off"}.
+            </p>
             <p>
               Repository roots and storage location are configured when the
               local API starts.
@@ -788,7 +1054,15 @@ function Empty({ job }: { job?: Scan | undefined }) {
   );
 }
 
-function Overview({ api, job }: { api: Api; job: Scan }) {
+function Overview({
+  api,
+  job,
+  open,
+}: {
+  api: Api;
+  job: Scan;
+  open: (id: string) => void;
+}) {
   const report = useQuery({
     queryKey: ["report", job.id],
     enabled: job.status === "COMPLETED" || job.status === "PARTIAL",
@@ -858,14 +1132,24 @@ function Overview({ api, job }: { api: Api; job: Scan }) {
         };
       }),
   });
+  const runtime = useQuery({
+    queryKey: ["/runtime/" + job.id + "/sessions"],
+    gcTime: 0,
+    enabled: job.status === "COMPLETED",
+    queryFn: () =>
+      api("/runtime/" + job.id + "/sessions", (v) =>
+        list(object(v).items, string),
+      ),
+  });
   const values = report.data;
   return (
     <>
-      <div className="toolbar">
-        <span>{displayDate(job.createdAt)}</span>
-        <Badge value={job.status} />
-        {job.failureCode && <code>{job.failureCode}</code>}
-      </div>
+      {job.failureCode && (
+        <p role="alert">
+          <code>{job.failureCode}</code> · Check directory access and retry a
+          full scan.
+        </p>
+      )}
       {job.status === "PARTIAL" && (
         <p className="notice" role="status">
           This scan is incomplete. Counts and findings reflect the retained
@@ -896,6 +1180,46 @@ function Overview({ api, job }: { api: Api; job: Scan }) {
               </div>
             ))}
           </div>
+          <SystemIssues mode="overview" api={api} id={job.id} open={open} />
+          <div className="overview-actions">
+            <button
+              onClick={() => {
+                window.location.hash = "graph";
+              }}
+            >
+              Explore architecture →
+            </button>
+            <button
+              onClick={() => {
+                window.location.hash = "diagnostics";
+              }}
+            >
+              Review diagnostics
+            </button>
+            <button
+              onClick={() => {
+                window.location.hash = "changes";
+              }}
+            >
+              Compare snapshots
+            </button>
+            {runtime.data && (
+              <button
+                onClick={() => {
+                  window.location.hash = "runtime";
+                }}
+              >
+                {runtime.data.length} runtime sessions
+              </button>
+            )}
+          </div>
+          {!values.parsed && (
+            <p className="notice">
+              {values.files
+                ? "No supported JavaScript or TypeScript source was parsed. Check file types and scan limits."
+                : "This inventory is empty. Check the selected directory and ignore rules."}
+            </p>
+          )}
           <div className="columns">
             {values.cache && (
               <section className="panel">
@@ -908,14 +1232,16 @@ function Overview({ api, job }: { api: Api; job: Scan }) {
                 <p>
                   Cache entries removed from inventory: {values.cache.removed}
                 </p>
-                <p>Cache misses</p>
-                <ul>
-                  {values.cache.misses.map(([reason, amount]) => (
-                    <li key={reason}>
-                      {reason}: {amount}
-                    </li>
-                  ))}
-                </ul>
+                <details>
+                  <summary>Cache misses</summary>
+                  <ul>
+                    {values.cache.misses.map(([reason, amount]) => (
+                      <li key={reason}>
+                        {reason}: {amount}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
               </section>
             )}
             <section className="panel">
@@ -1016,12 +1342,20 @@ function Diagnostics({
   const visible = page.data?.items.filter(
     (item) =>
       (!rule || item.ruleId === rule) &&
-      (item.title + " " + item.description)
+      [
+        item.title,
+        item.description,
+        item.ruleId,
+        ...item.entities,
+        ...item.evidence.map((e) => locations.get(e)),
+      ]
+        .join(" ")
         .toLowerCase()
         .includes(term.toLowerCase()),
   );
   return (
     <section className="panel">
+      <h2>Source diagnostics</h2>
       {focus && <button onClick={clearFocus}>Back to all findings</button>}
       <div className="toolbar filters">
         <label>
@@ -1097,14 +1431,11 @@ function Diagnostics({
           <p>{item.recommendation}</p>
           <p className="muted">{item.limitations.join(" ")}</p>
           <h3>Source evidence</h3>
-          {item.evidence
-            .map((ref) => locations.get(ref))
-            .filter((location) => location !== undefined)
-            .map((location) => (
-              <p className="path" key={location}>
-                {location}
-              </p>
-            ))}
+          <Locations
+            items={item.evidence
+              .map((ref) => locations.get(ref))
+              .filter((location) => location !== undefined)}
+          />
           {page.data?.truncated && (
             <p className="muted">Evidence is bounded for this page.</p>
           )}

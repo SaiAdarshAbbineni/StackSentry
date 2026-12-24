@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -824,4 +825,175 @@ test("streams initial durable state and a terminal event over real loopback HTTP
   const stream = await response.text();
   expect(stream).toContain("event: scan.snapshot");
   expect(stream).toContain("event: scan.completed");
+});
+
+test("runtime imports reauthorize after loading and never restore a deleted session", async () => {
+  const repo = storage.registerRepository(root);
+  const scan = storage.createScan(repo.id);
+  storage.claimNextScan();
+  storage.finishScan(scan.id, "COMPLETED", {
+    ...snapshot,
+    system: {
+      schemaVersion: 1,
+      status: "completed",
+      sources: [],
+      findings: [],
+      entities: [],
+      relationships: [],
+      infrastructure: { deployments: [] },
+    },
+  });
+  const now = Date.now();
+  const base = api + "/runtime/" + scan.id + "/sessions";
+  const created = await app.inject({
+    method: "POST",
+    url: base,
+    headers: headers(),
+    payload: {
+      schemaVersion: 1,
+      consent: true,
+      synthetic: true,
+      scanId: scan.id,
+      repositoryId: repo.id,
+      start: now - 1000,
+      end: now,
+      expiresAt: now + 60000,
+      thresholdMs: null,
+      allowed: null,
+      instances: ["alpha", "beta"].map((id) => ({
+        id,
+        service: null,
+        started: now - 2000,
+      })),
+    },
+  });
+  expect(created.statusCode).toBe(201);
+  const { id } = created.json<{ id: string }>();
+  const url = base + "/" + id;
+  const send = () =>
+    app.inject({
+      method: "POST",
+      url: url + "/batches",
+      headers: headers(),
+      payload: {
+        schemaVersion: 1,
+        batchId: "first",
+        consent: true,
+        coverage: { sampling: null, dropped: 0, gaps: [] },
+        events: [
+          {
+            id: "sample",
+            traceId: "aa",
+            spanId: "bb",
+            from: "alpha",
+            to: "beta",
+            method: "GET",
+            route: "/status",
+            port: 7000,
+            status: 503,
+            start: now - 500,
+            end: now - 50,
+          },
+        ],
+      },
+    });
+  const read = storage.readRuntime.bind(storage);
+  const original = read(scan.id, id);
+  const hook = vi.spyOn(storage, "readRuntime");
+  try {
+    hook.mockImplementationOnce(() => {
+      renameSync(root, root + ".moved");
+      return original;
+    });
+    expect((await send()).statusCode).toBe(403);
+    renameSync(root + ".moved", root);
+    expect(read(scan.id, id)).toBe(original);
+    expect((await send()).statusCode).toBe(200);
+    const stats = await app.inject({ url, headers: headers() });
+    expect(stats.json<unknown>()).toMatchObject({ revision: 1, events: 1 });
+    hook.mockImplementationOnce(() => {
+      storage.deleteRuntime(scan.id, id);
+      return original;
+    });
+    expect((await send()).statusCode).toBe(409);
+    expect(read(scan.id, id)).toBeUndefined();
+  } finally {
+    hook.mockRestore();
+  }
+});
+
+test("advanced pages and remediation state stay within the authorized snapshot", async () => {
+  const repo = storage.registerRepository(root),
+    scan = storage.createScan(repo.id);
+  storage.claimNextScan();
+  const row = {
+    kind: "metric",
+    file: "index.ts",
+    line: 1,
+    column: 1,
+    label: "Module degree",
+    target: "In 0",
+    reason: "Static",
+    state: "RESOLVED",
+  };
+  storage.finishScan(scan.id, "COMPLETED", {
+    ...snapshot,
+    system: {
+      schemaVersion: 1,
+      status: "partial",
+      entities: [],
+      relationships: [],
+      sources: [],
+      findings: [],
+      infrastructure: {},
+      advanced: {
+        schemaVersion: 1,
+        partial: true,
+        rows: [row, { ...row, file: "other.ts" }],
+      },
+    },
+  });
+  const prefix = api + "/scans/" + scan.id;
+  const url = prefix + "/system/advanced";
+  for (const path of [url, prefix + "/remediation"]) {
+    expect(
+      (await app.inject({ url: path, headers: { host: "127.0.0.1:0" } }))
+        .statusCode,
+    ).toBe(401);
+  }
+  expect(
+    (await app.inject({ url: url + "?limit=51", headers: headers() }))
+      .statusCode,
+  ).toBe(400);
+  expect(
+    (
+      await app.inject({
+        url: url + "?kind=metric&limit=1",
+        headers: headers(),
+      })
+    ).json<unknown>(),
+  ).toEqual({
+    schemaVersion: 1,
+    partial: true,
+    next: 1,
+    total: 2,
+    items: [row],
+  });
+  expect(
+    (
+      await app.inject({ url: url + "?search=OTHER", headers: headers() })
+    ).json<unknown>(),
+  ).toMatchObject({ total: 1, next: null });
+  const post = (payload: Record<string, unknown>) =>
+    app.inject({
+      url: prefix + "/remediation",
+      method: "POST",
+      headers: headers(),
+      payload,
+    });
+  expect(
+    (await post({ findingId: "invented", path: "../untrusted" })).statusCode,
+  ).toBe(400);
+  expect((await post({ findingId: "invented" })).statusCode).toBe(409);
+  expect(storage.remediationHistory(scan.id)).toEqual([]);
 });

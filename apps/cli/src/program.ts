@@ -12,6 +12,7 @@ import {
 import type { ScanReport } from "@stacksentry/core";
 import { diagnosticLines, escapeDisplay, graphLine } from "./report-output.js";
 
+import { workflows } from "./workflow.js";
 interface CliOutput {
   writeOut(text: string): void;
   writeErr(text: string): void;
@@ -258,6 +259,14 @@ export async function runCli(
       );
   }
 
+  workflows(
+    program,
+    output,
+    () => {
+      exitCode = 1;
+    },
+    signal,
+  );
   try {
     await program.parseAsync(args.length === 0 ? ["--help"] : [...args], {
       from: "user",

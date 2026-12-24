@@ -2,15 +2,18 @@
 
 ## Audit and restart checklist
 
-Verification applies to the named environments. The working tree started at 0719716 with eight pending AI changes. Recheck Git status before resuming. [Execution record](production-execution.md)
+Verification applies to the named environments. This pass started from clean revision 2ff5fee. [Execution record](runtime-intelligence-execution.md)
 
 - [x] M0–M4 implemented and verified locally. Workspace, CLI, discovery, AST analysis, graph and deterministic diagnostics have compiled fixture coverage. Untrusted project execution remains outside scope.
 - [x] M5–M6 implemented and verified locally. SQLite, workers, authenticated loopback REST, events and dashboard have integration coverage.
-- [x] M7–M8 implemented but partially verified. Cited investigation, incremental reuse, comparison and native monitoring work locally. Hosted Windows verification is open.
-- [ ] M9 implemented but not externally verified on the corrected revision. Inspect both jobs after owner-approved publication.
-- [ ] M10 incomplete. Review model accuracy and compatibility on more than one runtime. Repeat the ten live cases on each release candidate.
-- [ ] M11 design only. Obtain session and retention approval before implementation.
-- [ ] M12 deferred pending authorization design. M13–M15 incomplete extensions of existing static analysis, CLI and dashboard.
+- [x] M7–M8 implemented but partially verified. Cited investigation, incremental reuse, comparison and native monitoring work locally. Hosted Windows passed at 2ff5fee.
+- [ ] M9 passed both hosted jobs at 2ff5fee. Review remaining proposed ADRs before formal closure.
+- [ ] M10 incomplete. Review model accuracy and compatibility on more than one runtime. Repeat the thirteen static questions and synthetic runtime check on each release candidate.
+- [ ] M11 first workflow implemented under approved ADR 0018. Review [measurements and remaining work](runtime-intelligence-execution.md).
+- [ ] M12 implements the [isolated Compose workflow](remediation-execution.md) under approved ADR 0019. Review recovery and host isolation before wider release.
+- [ ] M13 adds [bounded static observations](advanced-intelligence-execution.md). ADR 0020 is accepted. Review [real-project coverage](checkpoint-m13.md), deployment ambiguity and scale before hosted acceptance.
+- [ ] M14 has a [local workflow implementation](developer-integration-execution.md). ADR 0021 is accepted. Hosted verification and interface acceptance remain open.
+- [ ] M15 has [local implementation and verification](product-experience-execution.md). Review ADR 0022 and the [proposed v1 scope](v1-release-scope.md) before closure.
 - [ ] M16 incomplete. Resolve residual security and load risks. M17 missing distribution and license approval.
 
 ## Acceptance plan
@@ -25,19 +28,19 @@ Investigation, API and dashboard consume authorized snapshots and local HTTP or 
 
 ### M11 — Runtime intelligence
 
-Import bounded observation sessions into separate storage and correlate with M9 identities. Add versioned session, event and comparison resources. Require expiration, isolation, ambiguity and sampling fixtures, measured import throughput and memory. Approve ADR 0018, retention and limits before migration. [Specification](../specifications/runtime-intelligence.md)
+Import bounded observation sessions into separate storage and correlate with M9 identities. Add versioned session, event and comparison resources. Require expiration, isolation, ambiguity and sampling fixtures, measured import throughput and memory. ADR 0018, retention and limits approved. Exercise concurrent revocation, scale and cleanup before release. [Specification](../specifications/runtime-intelligence.md)
 
 ### M12 — Controlled remediation
 
-Core, API and dashboard need immutable scan digests and an authorized bounded reader. Define single-file proposals with before hash, edit type, evidence and expiry. Require dry-run applicability, stale rejection, traversal and race tests, review of rollback and a diff-size benchmark. Owner separately approves preview and any future write capability.
+The server binds a single target-port proposal to immutable source fingerprints and an expiring approval. Confirm private directory permissions, recovery after forced termination and hostile filesystem behavior on every supported platform before broadening scope. Further write capabilities require owner approval.
 
 ### M13 — Advanced analysis
 
-Extend static analysis and graph with versioned resolver observations and confidence for aliases, re-exports and dynamic routes. Depend on a labeled corpus and bounded parsing. Require measured precision, recall, unsupported cases and graph build cost. Never execute project configuration. Approve language coverage and accuracy gates.
+The [supported subset](../specifications/advanced-intelligence.md) includes local project settings, workspace exports, mounted Express routes, Mongoose declarations, governance and graph metrics. Expand independent negative and ambiguous cases and measure real-world precision before release. Keep repository configuration inert.
 
 ### M14 — Developer workflow integration
 
-Version CLI machine output and proposed editor or CI annotations against stable rule IDs. Depend on redaction and compatibility fixtures. Require deterministic exit codes, offline use, malicious path tests, unchanged legacy clients and measured startup time. Approve interfaces and publication permissions.
+Exercise the [versioned reports and editor integration](developer-integration-walkthrough.md) on additional owner-approved workflows. Depend on redaction and compatibility fixtures. Require deterministic exit codes, offline use, malicious path tests, unchanged legacy clients and measured startup time. Approve interfaces and publication permissions.
 
 ### M15 — Product experience
 

@@ -136,6 +136,9 @@ export class ScanStorage {
             "Existing database exceeds the configured page limit.",
           );
         applyMigrations(this.#db);
+        this.#db
+          .prepare("DELETE FROM runtime_sessions WHERE expires<=?")
+          .run(Date.now());
       } catch (error) {
         this.#db.close();
         throw error;
@@ -164,6 +167,175 @@ export class ScanStorage {
     }
   }
 
+  remediationHistory(scanId: string, id?: string) {
+    return this.#use(() =>
+      this.#db
+        .prepare(
+          "SELECT payload FROM remediation WHERE scan=? AND (? IS NULL OR id=?) ORDER BY rowid DESC LIMIT 100",
+        )
+        .all(scanId, id ?? null, id ?? null)
+        .map((r) => String(r.payload)),
+    );
+  }
+  recordRemediation(
+    value: {
+      id: string;
+      scanId: string;
+      repositoryId: string;
+      revision: number;
+    },
+    active: boolean,
+  ) {
+    this.#use(() =>
+      transaction(this.#db, () => {
+        const { id, scanId, repositoryId, revision } = value;
+        if (this.getScan(scanId)?.repositoryId !== repositoryId)
+          throw new StorageError("NOT_FOUND", "Invalid scan.");
+        const payload = JSON.stringify(value);
+        if (Buffer.byteLength(payload) > 131072)
+          throw new StorageError("CAPACITY", "Plan metadata limit.");
+        if (
+          active &&
+          this.#db
+            .prepare(
+              "SELECT id FROM remediation WHERE repo=? AND active=1 AND id<>?",
+            )
+            .get(repositoryId, id)
+        )
+          throw new StorageError(
+            "CONFLICT",
+            "Roll back the existing isolated workspace first.",
+          );
+        if (revision === 0) {
+          if (
+            Number(
+              this.#db
+                .prepare("SELECT COUNT(*) AS n FROM remediation WHERE scan=?")
+                .get(scanId)?.n,
+            ) >= 100
+          )
+            throw new StorageError("CAPACITY", "Remediation history is full.");
+          this.#db
+            .prepare("INSERT INTO remediation VALUES(?,?,?,?,?,?)")
+            .run(id, scanId, repositoryId, revision, Number(active), payload);
+        } else if (
+          this.#db
+            .prepare(
+              "UPDATE remediation SET payload=?,revision=?,active=? WHERE scan=? AND repo=? AND id=? AND revision=?",
+            )
+            .run(
+              payload,
+              revision,
+              Number(active),
+              scanId,
+              repositoryId,
+              id,
+              revision - 1,
+            ).changes !== 1
+        )
+          throw new StorageError(
+            "CONFLICT",
+            "Transaction changed. Refresh history.",
+          );
+      }),
+    );
+  }
+
+  purgeRuntime(now = Date.now()) {
+    this.#use(() =>
+      this.#db
+        .prepare("DELETE FROM runtime_sessions WHERE expires<=?")
+        .run(now),
+    );
+  }
+  runtimeIds(scanId: string) {
+    return this.#use(() =>
+      this.#db
+        .prepare(
+          "SELECT id FROM runtime_sessions WHERE scan_id=? AND expires>? ORDER BY rowid DESC LIMIT 64",
+        )
+        .all(scanId, Date.now())
+        .map((row) => String(row.id)),
+    );
+  }
+  readRuntime(scanId: string, id: string, summary = false) {
+    return this.#use(() => {
+      const row = this.#db
+        .prepare(
+          summary
+            ? "SELECT coalesce(projection,payload) AS payload FROM runtime_sessions WHERE id=? AND scan_id=?"
+            : "SELECT payload FROM runtime_sessions WHERE id=? AND scan_id=?",
+        )
+        .get(id, scanId);
+      return row ? String(row.payload) : undefined;
+    });
+  }
+  deleteRuntime(scanId: string, id: string) {
+    return this.#use(
+      () =>
+        this.#db
+          .prepare("DELETE FROM runtime_sessions WHERE id=? AND scan_id=?")
+          .run(id, scanId).changes === 1,
+    );
+  }
+  saveRuntime<
+    T extends {
+      id: string;
+      scanId: string;
+      revision: number;
+      expiresAt: number;
+      events?: unknown[];
+    },
+  >(session: T) {
+    this.#use(() =>
+      transaction(this.#db, () => {
+        const { id, scanId, revision, expiresAt } = session;
+        const payload = JSON.stringify(session);
+        const projection = session.events
+          ? JSON.stringify({
+              ...session,
+              events: [],
+              eventCount: session.events.length,
+            })
+          : null;
+        if (expiresAt <= Date.now() || Buffer.byteLength(payload) > 33554432)
+          throw new StorageError("INVALID", "Invalid runtime session.");
+        if (revision === 0) {
+          if (
+            Number(
+              this.#db
+                .prepare("SELECT count(*) AS n FROM runtime_sessions")
+                .get()?.n,
+            ) >= 64
+          )
+            throw new StorageError(
+              "CAPACITY",
+              "Runtime session capacity reached.",
+            );
+          this.#db
+            .prepare("INSERT INTO runtime_sessions VALUES (?,?,?,?,?,?)")
+            .run(id, scanId, revision, expiresAt, payload, projection);
+        } else if (
+          this.#db
+            .prepare(
+              "UPDATE runtime_sessions SET payload=?,projection=?,revision=? WHERE id=? AND scan_id=? AND revision=? AND expires=?",
+            )
+            .run(
+              payload,
+              projection,
+              revision,
+              id,
+              scanId,
+              revision - 1,
+              expiresAt,
+            ).changes !== 1
+        )
+          throw new StorageError("CONFLICT", "Runtime session changed.");
+        if (expiresAt <= Date.now())
+          throw new StorageError("CONFLICT", "Session expired before commit.");
+      }),
+    );
+  }
   close(): void {
     if (this.#closed) return;
     if (this.#coordinator)
@@ -253,7 +425,7 @@ export class ScanStorage {
         Number(
           this.#db
             .prepare(
-              "DELETE FROM repositories WHERE id=? AND NOT EXISTS (SELECT 1 FROM scans WHERE repository_id=? AND status IN ('QUEUED','RUNNING'))",
+              "DELETE FROM repositories WHERE id=? AND NOT EXISTS (SELECT 1 FROM remediation WHERE repo=repositories.id AND active=1) AND NOT EXISTS (SELECT 1 FROM scans WHERE repository_id=? AND status IN ('QUEUED','RUNNING'))",
             )
             .run(id, id).changes,
         ) > 0,
@@ -401,7 +573,7 @@ export class ScanStorage {
     if (this.#retention === undefined) return;
     this.#db
       .prepare(
-        "DELETE FROM scans WHERE repository_id=? AND id IN (SELECT id FROM scans WHERE repository_id=? AND status NOT IN ('QUEUED','RUNNING') ORDER BY sequence DESC LIMIT -1 OFFSET ?)",
+        "DELETE FROM scans WHERE repository_id=? AND id NOT IN (SELECT scan FROM remediation WHERE active=1) AND id IN (SELECT id FROM scans WHERE repository_id=? AND status NOT IN ('QUEUED','RUNNING') ORDER BY sequence DESC LIMIT -1 OFFSET ?)",
       )
       .run(repositoryId, repositoryId, this.#retention);
   }
@@ -513,7 +685,7 @@ export class ScanStorage {
         Number(
           this.#db
             .prepare(
-              "DELETE FROM scans WHERE id=? AND status NOT IN ('QUEUED','RUNNING')",
+              "DELETE FROM scans WHERE id=? AND NOT EXISTS (SELECT 1 FROM remediation WHERE scan=scans.id AND active=1) AND status NOT IN ('QUEUED','RUNNING')",
             )
             .run(id).changes,
         ) > 0,

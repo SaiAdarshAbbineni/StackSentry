@@ -29,3 +29,7 @@ Analyze repository files and configuration as untrusted data. Read and parse inp
 See the [product scope](../specifications/product-scope.md) and [ADR process](../adr/README.md).
 
 The [system intelligence layer](system-intelligence.md) adds hierarchy, infrastructure observations, and scoped findings over the detailed graph. New scans carry the system projection. Older snapshots retain the detailed graph and diagnostics.
+
+The [remediation coordinator](remediation-engine.md) runs inside the authenticated server. Core supplies source identities and static rescans. Investigation supplies advisory context only. Approval covers one temporary copy under ADR 0019.
+
+[Advanced intelligence](advanced-intelligence.md) adds optional system observations, symbol and database relationships, paged exploration and static governance. Accepted ADR 0020 preserves runtime separation and isolated remediation scope. [Developer workflows](developer-integration.md) build deterministic comparison and impact reports over the existing observations.

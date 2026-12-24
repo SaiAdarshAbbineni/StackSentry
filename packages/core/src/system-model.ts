@@ -1,3 +1,5 @@
+import { expressRoutes, matchesPath } from "@stacksentry/static-analysis";
+import { advanced } from "./advanced.js";
 import type { GraphSnapshot } from "@stacksentry/graph";
 import type { StaticAnalysisResult } from "@stacksentry/static-analysis";
 import type { Infrastructure, Position } from "./infrastructure.js";
@@ -160,7 +162,7 @@ export function deriveSystem(
       unsupported: boolean;
     }[]
   >();
-  const routeEvidence = new Map<string, string | null>();
+  const resolveRoutes = expressRoutes(analysis.modules);
   const deploymentModules = new Set(
     policy.deployment?.bindings.map(({ module }) => module),
   );
@@ -169,22 +171,6 @@ export function deriveSystem(
     const moduleId = moduleIds.get(module.path);
     const entity = moduleId ? entities.get(moduleId) : undefined;
     if (!moduleId || !entity) continue;
-    for (const route of module.server) {
-      if (route.kind !== "route" || !route.method || route.path === undefined)
-        continue;
-      const id = observed(
-        { file: module.path, ...route.evidence.start },
-        "server",
-      );
-      if (!id) continue;
-      const key = systemKey(
-        module.path,
-        route.binding,
-        route.method,
-        route.path,
-      );
-      routeEvidence.set(key, routeEvidence.has(key) ? null : id);
-    }
     for (const indicator of module.configuration) {
       if (indicator.kind !== "listen-port") continue;
       const id = observed(
@@ -221,7 +207,8 @@ export function deriveSystem(
           evidence: id,
           module: module.path,
           binding: indicator.binding,
-          unsupported: indicator.host === "unsupported",
+          unsupported:
+            !!indicator.conditional || indicator.host === "unsupported",
         });
       listeners.set(port, options);
     }
@@ -283,14 +270,22 @@ export function deriveSystem(
           { file: module.path, ...request.evidence.start },
           "client",
         );
-        const serverEvidence = routeEvidence.get(
-          systemKey(
-            receiver.module,
-            receiver.binding,
-            request.method,
-            request.path,
-          ),
+        const matching = resolveRoutes(
+          receiver.module,
+          receiver.binding,
+        ).routes.filter(
+          (route) =>
+            route.method === request.method &&
+            matchesPath(route.path, request.path),
         );
+        const chain = matching.length === 1 ? matching[0]?.evidence : undefined;
+        const registration = chain?.at(-1);
+        const serverEvidence =
+          registration &&
+          observed(
+            { file: registration.file, ...registration.start },
+            "server",
+          );
         if (!clientEvidence || !serverEvidence) continue;
         const pack = underlyingPackage.get(from);
         connect(
@@ -298,7 +293,14 @@ export function deriveSystem(
           (pack && applications.get(pack)) ?? from,
           receiver.application,
           "potential",
-          [clientEvidence, receiver.evidence, serverEvidence],
+          [
+            clientEvidence,
+            receiver.evidence,
+            serverEvidence,
+            ...(chain?.slice(0, -1) ?? []).map((e) =>
+              source({ file: e.file, ...e.start }),
+            ),
+          ],
         );
       }
     }
@@ -433,6 +435,19 @@ export function deriveSystem(
         connection.evidence,
       );
   }
+  const extra = advanced(
+    analysis,
+    graph,
+    infrastructure,
+    moduleIds,
+    entities,
+    relationships,
+    policy,
+    source,
+    add,
+    connect,
+    signal,
+  );
   const findings = signal?.aborted
     ? []
     : [
@@ -448,6 +463,7 @@ export function deriveSystem(
               ),
             ]
           : []),
+        ...extra.findings,
         ...policyFindings(policy, relationships, entities, policyEvidence),
         ...(selected?.findings ?? []),
       ]
@@ -466,6 +482,7 @@ export function deriveSystem(
       : graph.status === "completed" && !warnings.size
         ? "completed"
         : "partial",
+    advanced: extra.projection,
     entities: [...entities.values()],
     relationships: [...relationships.values()],
     findings: findings.slice(0, 256),

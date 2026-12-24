@@ -1,6 +1,9 @@
+import type { Advanced } from "./advanced.js";
 import type { Infrastructure, Position } from "./infrastructure.js";
 
 export type SystemKind =
+  | "EXPORTED_SYMBOL"
+  | "DATABASE_MODEL"
   | "SYSTEM"
   | "APPLICATION"
   | "DEPLOYMENT"
@@ -26,7 +29,17 @@ export interface SystemEntity {
 export interface SystemRelationship {
   id: string;
   kind:
-    "CONTAINS" | "DEPENDS_ON" | "BUILDS_FROM" | "COMMUNICATES_WITH" | "HOSTS";
+    | "IMPORTS_TYPE"
+    | "IMPORTS_SYMBOL"
+    | "CALLS_SYMBOL"
+    | "DECLARES_MODEL"
+    | "REFERENCES_MODEL"
+    | "ACCESSES_MODEL"
+    | "CONTAINS"
+    | "DEPENDS_ON"
+    | "BUILDS_FROM"
+    | "COMMUNICATES_WITH"
+    | "HOSTS";
   from: string;
   to: string;
   certainty: "declared" | "derived" | "potential";
@@ -35,10 +48,16 @@ export interface SystemRelationship {
   evidenceTruncated?: true;
 }
 export interface SystemFinding {
+  portFacts?: {
+    publishedHost?: number;
+    containerTarget: number;
+    applicationListener: number;
+  };
+  clientScope?: "internal-service-hostname" | "external-client-origin";
   id: string;
   ruleId: string;
   ruleVersion: 1;
-  severity: "warning";
+  severity: "warning" | "error" | "info";
   certainty: "supported" | "advisory";
   title: string;
   investigation: string;
@@ -46,6 +65,7 @@ export interface SystemFinding {
   evidence: string[];
 }
 export interface SystemModel {
+  advanced?: Advanced;
   schemaVersion: 1;
   status: "completed" | "partial" | "cancelled";
   entities: SystemEntity[];

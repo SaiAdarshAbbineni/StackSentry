@@ -188,3 +188,16 @@ test("recovers interrupted jobs, rejects a competing coordinator and leaves queu
     competitor.close();
   }
 });
+
+test("a recovered queued job uses the registered native root after SQLite reopen", () => {
+  const queued = store.createScan(repositories[2] ?? "");
+  store.close();
+  store = new ScanStorage({ filename });
+  start();
+  expect(workers).toHaveLength(1);
+  expect(workers[0]?.task).toMatchObject({
+    root: realpathSync.native(join(root, "repository-2")),
+  });
+  expect(store.getScan(queued.id)?.status).toBe("RUNNING");
+  workers[0]?.result();
+});

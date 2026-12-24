@@ -1,0 +1,50 @@
+{
+  "name": "stacksentry-local",
+  "version": "0.1.0",
+  "publisher": "stacksentry-local",
+  "displayName": "StackSentry Local",
+  "private": true,
+  "engines": {
+    "vscode": "^1.99.0"
+  },
+  "main": "./extension.cjs",
+  "extensionKind": [
+    "ui"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "stacksentry.scan",
+        "title": "StackSentry: Scan"
+      },
+      {
+        "command": "stacksentry.impact",
+        "title": "StackSentry: Impact"
+      },
+      {
+        "command": "stacksentry.evidence",
+        "title": "StackSentry: Evidence"
+      },
+      {
+        "command": "stacksentry.dashboard",
+        "title": "StackSentry: Dashboard"
+      },
+      {
+        "command": "stacksentry.investigate",
+        "title": "StackSentry: Investigate"
+      },
+      {
+        "command": "stacksentry.disconnect",
+        "title": "StackSentry: Disconnect"
+      }
+    ]
+  }
+}
