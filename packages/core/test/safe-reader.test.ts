@@ -1,4 +1,5 @@
 import {
+  link,
   mkdir,
   mkdtemp,
   realpath,
@@ -65,5 +66,24 @@ test("safe reader enforces relative paths, regular files, a byte cap and cancell
     });
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("refuses a hard link to an outside file without capturing content", async () => {
+  const parent = await mkdtemp(join(await realpath(tmpdir()), "ss-link-"));
+  const root = join(parent, "project");
+  try {
+    await mkdir(root);
+    await writeFile(join(parent, "outside"), "not project data");
+    await link(join(parent, "outside"), join(root, "input.ts"));
+    const captured: string[] = [];
+    expect(
+      await readRepositoryText(root, "input.ts", 256, undefined, (f) =>
+        captured.push(f.path),
+      ),
+    ).toEqual({ status: "unsupported" });
+    expect(captured).toEqual([]);
+  } finally {
+    await rm(parent, { recursive: true, force: true });
   }
 });

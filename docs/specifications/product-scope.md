@@ -13,7 +13,7 @@ StackSentry aims to help engineers understand application structure and investig
 
 ## Longer-term scope
 
-The optional investigation view interprets evidence from one stored scan with a configured model and supports bounded follow-up questions. Workers can reuse per-file source observations while rebuilding resolution, graph, and findings. The dashboard can opt into local directory monitoring and compare compatible stored snapshots. Runtime intelligence and controlled remediation are later capabilities that require explicit authorization for any execution of analyzed repository code.
+The optional investigation view interprets evidence from one stored scan with a configured model and supports bounded follow-up questions. Workers can reuse per-file source observations while rebuilding resolution, graph, and findings. The dashboard can opt into local directory monitoring and compare compatible stored snapshots. Runtime trace import and isolated Compose remediation require explicit consent. Neither executes target code. See the [approved v1 scope](../engineering/v1-release-scope.md).
 
 ## Operating constraints
 

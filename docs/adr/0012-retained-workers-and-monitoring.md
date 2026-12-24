@@ -1,6 +1,6 @@
 # ADR 0012. Retained workers and reconciled monitoring
 
-**Status** Proposed, pending owner approval.
+**Accepted by owner on 2026-12-24, within the documented scope.**
 
 Retain an idle worker per scheduler slot and prefer a slot that last analyzed the same registration. A slot owns an extraction cache for one registration ID and canonical root. Reassignment clears the cache. Termination, process restart and removal drop it. A full scan parses every file and refreshes the cache. Incremental scans always reread and hash eligible source.
 

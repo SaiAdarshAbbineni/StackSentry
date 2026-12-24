@@ -23,9 +23,9 @@ let browser;
 let storage;
 let app;
 
-async function start() {
+async function start(options = {}) {
   storage = new ScanStorage({ filename });
-  const jobs = new ScanScheduler(storage);
+  const jobs = new ScanScheduler(storage, options);
   const investigationProvider = createMockProvider(async ({ context }) => {
     const data = JSON.parse(context);
     return {
@@ -379,6 +379,52 @@ try {
   await page.getByText("Expanded neighborhood", { exact: false }).waitFor();
   const largeExpansionMs = performance.now() - largeExpansionStart;
 
+  await page.getByRole("link", { name: "Repositories", exact: true }).click();
+  const bare = join(root, "empty");
+  await mkdir(bare);
+  await page.getByLabel("Absolute repository path").fill(bare);
+  await page.getByRole("button", { name: "Register repository" }).click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector(".repository-strip select")?.selectedOptions[0]
+        ?.textContent === "empty",
+  );
+  await startButton.click();
+  await page.getByText(/This inventory is empty/).waitFor();
+  await writeFile(join(bare, "notes.txt"), "synthetic unsupported input");
+  await startButton.click();
+  await page.getByText(/No supported JavaScript/).waitFor();
+  const switched = performance.now();
+  await page.getByLabel("Snapshot", { exact: true }).selectOption({ index: 1 });
+  await page.getByText(/This inventory is empty/).waitFor();
+  const switchMs = performance.now() - switched;
+  console.log(
+    "Empty and unsupported repositories, snapshot switch ms",
+    Math.round(switchMs),
+  );
+  // Exercise cancellation with real inputs, then force an actual worker deadline.
+  for (let i = 0; i < 600; i += 30)
+    await Promise.all(
+      Array.from({ length: 30 }, (_, j) =>
+        writeFile(
+          join(bare, "file-" + (i + j) + ".ts"),
+          "export const value=1;",
+        ),
+      ),
+    );
+  await startButton.click();
+  await page.getByRole("button", { name: "Cancel scan" }).click();
+  await page.getByText("The scan was cancelled.", { exact: true }).waitFor();
+  await app.close();
+  storage.close();
+  const shortDeadline = await start({ timeoutMs: 1 });
+  await authenticate(page, shortDeadline);
+  await startButton.click();
+  await page.getByText("TIMEOUT", { exact: true }).waitFor();
+  await page.getByText("The scan failed.", { exact: true }).waitFor();
+  console.log(
+    "Verified real cancellation and failed scan after worker deadline",
+  );
   assert.deepEqual(errors, []);
   console.log(
     JSON.stringify({

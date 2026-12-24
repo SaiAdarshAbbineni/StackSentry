@@ -60,3 +60,7 @@ Hosted Windows previously reported ROOT_LINK during native watcher inventory on 
 - Gate packaging on a matching CLI worker build. Test missing worker files, PATH provenance, packed object stores, case-sensitive volumes and Windows long paths.
 - Cover the new policy read and worker routes directly under coverage. Bound and test long paths, large finding lists, high-frequency progress, snapshot switching and keyboard focus restoration in every panel.
 - Test screen readers, high contrast, mobile theme access, native confirmation dialogs, zoom, editor restricted mode, cancellation during active scans and service restart. Improve cross-view evidence matching and navigation between static and runtime views.
+
+## Private candidate follow-up
+
+The [candidate record](release-checkpoint.md) adds evidence for link replacement, recovery at APPLIED, migration interruption, expiry and local installation. Keep atomic containment, crash windows between file creation and ownership persistence, Windows directory ACLs, release provenance and sustained storage pressure open. Test a second approved provider before expanding model compatibility claims. Qualify clean VM upgrades with realistic data, native assistive technology, additional editor versions, signing and artifact custody before public distribution.

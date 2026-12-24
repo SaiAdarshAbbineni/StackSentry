@@ -1,6 +1,6 @@
-# Proposed v1.0 scope freeze
+# Approved v1.0 scope freeze
 
-Owner decision pending. Prioritize reliable local review of JavaScript and TypeScript projects on supported Windows and Linux development machines. Keep the current Node, pnpm, local database and loopback deployment model.
+Owner approved this scope on 2026-12-24. The private candidate targets Windows x64 and Ubuntu x64 with Node 22.23.5 and SHA-256 checksums. Public distribution and signing are separate decisions. Prioritize reliable local review of JavaScript and TypeScript projects on supported Windows and Linux development machines. Keep the current Node, pnpm, local database and loopback deployment model.
 
 ## Implemented candidates
 
@@ -10,7 +10,7 @@ Owner decision pending. Prioritize reliable local review of JavaScript and TypeS
 
 ## Release blockers
 
-Require approved public contracts, threat model and retention, tested containment under concurrent substitution, interrupted migration and transaction recovery, clean installation, upgrade and rollback. Require secret-safe reports, repeated live evaluations, graph and runtime persistence budgets, keyboard and assistive technology review, editor trust and disconnect scenarios, supported platform and browser matrix and hosted checks on the release SHA. Confirm licensing, signing and artifact ownership separately. See [M14 gates](checkpoint-m14.md) and [M15 results](product-experience-execution.md).
+Require approved public contracts, threat model and retention, tested containment under concurrent substitution, interrupted migration and transaction recovery, clean installation, upgrade and rollback. Require secret-safe reports, repeated live evaluations, graph and runtime persistence budgets, keyboard and assistive technology review, editor trust and disconnect scenarios, supported platform and browser matrix and hosted checks on the release SHA. The MIT license covers original project code. Confirm signing and artifact ownership separately. See [M14 gates](checkpoint-m14.md) and [M15 results](product-experience-execution.md).
 
 ## Limitations to document
 

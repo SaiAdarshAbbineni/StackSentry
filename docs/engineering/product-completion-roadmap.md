@@ -2,19 +2,20 @@
 
 ## Audit and restart checklist
 
-Verification applies to the named environments. This pass started from clean revision 2ff5fee. [Execution record](runtime-intelligence-execution.md)
+The owner accepted the existing architectural decisions within their documented limits and approved the [v1 scope](v1-release-scope.md) on 24 December 2026. See the [release checkpoint](release-checkpoint.md) for current evidence. Historical records retain their original results.
 
-- [x] M0–M4 implemented and verified locally. Workspace, CLI, discovery, AST analysis, graph and deterministic diagnostics have compiled fixture coverage. Untrusted project execution remains outside scope.
-- [x] M5–M6 implemented and verified locally. SQLite, workers, authenticated loopback REST, events and dashboard have integration coverage.
-- [x] M7–M8 implemented but partially verified. Cited investigation, incremental reuse, comparison and native monitoring work locally. Hosted Windows passed at 2ff5fee.
-- [ ] M9 passed both hosted jobs at 2ff5fee. Review remaining proposed ADRs before formal closure.
-- [ ] M10 incomplete. Review model accuracy and compatibility on more than one runtime. Repeat the thirteen static questions and synthetic runtime check on each release candidate.
-- [ ] M11 first workflow implemented under approved ADR 0018. Review [measurements and remaining work](runtime-intelligence-execution.md).
-- [ ] M12 implements the [isolated Compose workflow](remediation-execution.md) under approved ADR 0019. Review recovery and host isolation before wider release.
-- [ ] M13 adds [bounded static observations](advanced-intelligence-execution.md). ADR 0020 is accepted. Review [real-project coverage](checkpoint-m13.md), deployment ambiguity and scale before hosted acceptance.
-- [ ] M14 has a [local workflow implementation](developer-integration-execution.md). ADR 0021 is accepted. Hosted verification and interface acceptance remain open.
-- [ ] M15 has [local implementation and verification](product-experience-execution.md). Review ADR 0022 and the [proposed v1 scope](v1-release-scope.md) before closure.
-- [ ] M16 incomplete. Resolve residual security and load risks. M17 missing distribution and license approval.
+| Milestone | Implementation and evidence                                                                                                   | Remaining qualification                                                                 |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| M0–M6     | Local analysis, persistence, workers, API and dashboard                                                                       | Continue regression checks                                                              |
+| M7–M9     | Cited investigations, monitoring, incremental comparison, 66 deployment cases and hosted Windows and Ubuntu checks at f24c906 | Dynamic associations and unsupported inputs remain explicit                             |
+| M10       | Structured local inference and bounded evidence. Repeated 13-case Llama evaluation                                            | Second provider runtime and model performance targets                                   |
+| M11       | Consented sessions, bounded imports, expiry and synthetic workload checks                                                     | Sustained write and revocation stress                                                   |
+| M12       | One isolated port correction, static verification and crash restart drill                                                     | Windows ACL review, interruption across all write stages                                |
+| M13       | Bounded observations and [three public source samples](checkpoint-m13.md)                                                     | Independent real-world precision study                                                  |
+| M14       | Git, editor, policies and reports with [private verification](product-experience-execution.md)                                | Additional editor versions, trust and compatibility cases                               |
+| M15       | Browser review, navigation, error and expiration journeys                                                                     | Assistive technology, keyboard and extended editor review                               |
+| M16       | Versioned counters, link checks, migration and replacement drills, repeated worker measurements                               | Atomic containment, sustained load and budget review                                    |
+| M17       | Private offline packaging and clean extraction verification                                                                   | Public distribution, signing and broader compatibility are outside the private approval |
 
 ## Acceptance plan
 
@@ -52,4 +53,4 @@ Harden discovery, API, scheduler and storage with reviewed containment, retentio
 
 ### M17 — Packaging and release
 
-Build reproducible platform archives from the pinned workspace and define a release manifest with supported versions, checksums and migration compatibility. Require clean install, offline startup, upgrade and rollback drills, artifact size and startup measurements, dependency review and secret scanning. Owner selects license, signing and support policy and authorizes publication separately.
+Build reproducible platform archives from the pinned workspace and define a release manifest with supported versions, checksums and migration compatibility. Require clean install, offline startup, upgrade and rollback drills, artifact size and startup measurements, dependency review and secret scanning. MIT and private candidate scope are approved. Signing, support and publication require separate decisions.

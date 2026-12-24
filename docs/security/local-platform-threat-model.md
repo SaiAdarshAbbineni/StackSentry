@@ -58,3 +58,11 @@ The workspace route returns the operator's allowlist to the authenticated local 
 Git comparison defaults off. Require explicit operator enablement, a trusted Git executable and object store, an authenticated registered root, user consent and full commit IDs or HEAD. A bounded worker reads local objects. The worker is a scheduling boundary, not a security sandbox. Cooperative cancellation and root rechecks cannot exclude every race. Never enable the option for unknown local object stores. Treat sanitized previews as confidential until reviewed. No upload is performed.
 
 Consent for policy review permits a bounded current configuration read. Compare file identity and digest with the latest scan before displaying declarations. A changed or missing fingerprint requires a fresh scan. Policy text and filenames are untrusted data. The editor independently validates local workspace membership, current scan and evidence location. Timestamp and canonical-path checks cannot prove atomic file identity at open time.
+
+## Candidate boundaries
+
+The local text reader rejects files with multiple hard links. It compares file identity before opening and after reading, then rechecks the canonical pathname before decoding. This can omit valid linked inputs. These operations are separate filesystem calls. A malicious local writer, mount substitution or filesystem with weak identity semantics remains a risk. Use a stable private copy when other principals can write to an input.
+
+The authenticated operations endpoint provides only process-lifetime aggregates and internal failure codes. Health remains minimal. Session expiry clears visible runtime details, with independent access checks in the API. Suspended browser timers can delay presentation updates. Isolated rollback now checks POSIX directory privacy in addition to identity. On Windows a private user temp ACL remains an operator responsibility.
+
+Build from a clean, trusted checkout and pinned dependencies. Archive checksums must arrive through a trusted channel. Never run an unknown candidate on the strength of a sidecar checksum alone. Keep archives outside the repository and never publish the contents of local storage.

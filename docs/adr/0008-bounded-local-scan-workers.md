@@ -1,6 +1,6 @@
 # ADR 0008. Bounded local scan workers
 
-**Status** Proposed, pending project owner approval.
+**Accepted by owner on 2026-12-24, within the documented scope.**
 
 Use a single local coordinator with a SQLite FIFO queue and a bounded pool of one worker thread per running scan. Workers execute the existing core pipeline and return a bounded persistence projection. The coordinator alone writes terminal job records and result snapshots. Core stays independent of jobs and storage.
 

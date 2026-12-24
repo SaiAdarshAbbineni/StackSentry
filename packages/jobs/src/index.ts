@@ -55,6 +55,25 @@ export class ScanScheduler {
   readonly #pool = new ScanWorkerPool();
   readonly #release: () => void;
   readonly #authorize: ((root: string) => boolean) | undefined;
+  readonly #counts = {
+    submitted: 0,
+    capacityRejected: 0,
+    completed: 0,
+    partial: 0,
+    failed: 0,
+    cancelled: 0,
+  };
+  readonly #failures = new Map<string, number>();
+  metrics() {
+    return {
+      version: 1 as const,
+      active: this.#active.size,
+      concurrency: this.#concurrency,
+      queueLimit: this.#maxQueued,
+      ...this.#counts,
+      failureCodes: Object.fromEntries(this.#failures),
+    };
+  }
   #stopped = false;
   #failed = false;
 
@@ -117,10 +136,18 @@ export class ScanScheduler {
   ): ScanRecord {
     if (this.#stopped || this.#failed)
       throw new StorageError("CONFLICT", "The scheduler is unavailable.");
-    const queued = this.storage.createScan(repositoryId, configuration, {
-      maxQueued: this.#maxQueued,
-      rejectDuplicate: true,
-    });
+    let queued: ScanRecord;
+    try {
+      queued = this.storage.createScan(repositoryId, configuration, {
+        maxQueued: this.#maxQueued,
+        rejectDuplicate: true,
+      });
+      this.#counts.submitted++;
+    } catch (error) {
+      if (error instanceof StorageError && error.code === "CAPACITY")
+        this.#counts.capacityRejected++;
+      throw error;
+    }
     this.#event(queued.id, "QUEUED");
     this.#pump();
     return queued;
@@ -135,6 +162,7 @@ export class ScanScheduler {
     }
     if (this.storage.getScan(id)?.status !== "QUEUED") return false;
     this.storage.finishScan(id, "CANCELLED");
+    this.#counts.cancelled++;
     this.#event(id, "CANCELLED");
     return true;
   }
@@ -271,6 +299,17 @@ export class ScanScheduler {
     this.#event(id, "RUNNING");
   }
 
+  #terminal(status: TerminalState, failure?: string) {
+    if (status === "COMPLETED") this.#counts.completed++;
+    if (status === "PARTIAL") this.#counts.partial++;
+    if (status === "CANCELLED") this.#counts.cancelled++;
+    if (status === "FAILED") {
+      this.#counts.failed++;
+      const code = failure ?? "ANALYSIS_FAILED";
+      this.#failures.set(code, (this.#failures.get(code) ?? 0) + 1);
+    }
+  }
+
   #settle(
     id: string,
     status: TerminalState,
@@ -279,6 +318,7 @@ export class ScanScheduler {
   ): void {
     try {
       this.storage.finishScan(id, status, snapshot, failure);
+      this.#terminal(status, failure);
       this.#event(id, status);
     } catch {
       try {
@@ -288,6 +328,7 @@ export class ScanScheduler {
           undefined,
           "RESULT_PERSISTENCE_FAILED",
         );
+        this.#terminal("FAILED", "RESULT_PERSISTENCE_FAILED");
         this.#event(id, "FAILED");
       } catch {
         this.#failed = true;

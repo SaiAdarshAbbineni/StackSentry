@@ -444,6 +444,7 @@ export function createLocalApi({
     },
   );
 
+  app.get(`${api}/operations`, () => jobs.metrics());
   app.get(`${api}/health`, () => ({
     status: jobs.failed ? "degraded" : "ok",
     version: 1,

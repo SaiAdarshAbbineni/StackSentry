@@ -73,7 +73,8 @@ export async function readRepositoryText(
     }
 
     const before = await lstat(filename, { bigint: true });
-    if (!before.isFile()) return { status: "unsupported" };
+    if (!before.isFile() || before.nlink !== 1n)
+      return { status: "unsupported" };
     if (before.size > BigInt(maxBytes)) return { status: "too-large" };
     if (relative(filename, await realpath(filename)) !== "")
       return { status: "invalid-path" };
@@ -88,6 +89,9 @@ export async function readRepositoryText(
       const current = await lstat(filename, { bigint: true });
       if (
         !opened.isFile() ||
+        opened.nlink !== 1n ||
+        current.nlink !== 1n ||
+        before.ctimeNs !== opened.ctimeNs ||
         !current.isFile() ||
         opened.ino === 0n ||
         (before.dev !== 0n && before.dev !== opened.dev) ||
@@ -116,6 +120,18 @@ export async function readRepositoryText(
       }
       if (signal?.aborted) return { status: "cancelled" };
       const after = await file.stat({ bigint: true });
+      // Recheck the pathname as well as the descriptor before releasing bytes.
+      const finalEntry = await lstat(filename, { bigint: true });
+      if (
+        !finalEntry.isFile() ||
+        finalEntry.nlink !== 1n ||
+        finalEntry.ino !== opened.ino ||
+        (finalEntry.dev !== 0n && finalEntry.dev !== opened.dev) ||
+        finalEntry.ctimeNs !== opened.ctimeNs ||
+        relative(filename, await realpath(filename)) !== ""
+      )
+        return { status: "unsupported" };
+      if (signal?.aborted) return { status: "cancelled" };
       if (after.size > BigInt(maxBytes)) return { status: "too-large" };
       if (
         after.size !== BigInt(offset) ||

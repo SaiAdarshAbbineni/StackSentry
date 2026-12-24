@@ -997,3 +997,25 @@ test("advanced pages and remediation state stay within the authorized snapshot",
   expect((await post({ findingId: "invented" })).statusCode).toBe(409);
   expect(storage.remediationHistory(scan.id)).toEqual([]);
 });
+
+test("scheduler counters require local authorization and expose only aggregates", async () => {
+  const url = api + "/operations";
+  expect(
+    (await app.inject({ url, headers: { host: "127.0.0.1:0" } })).statusCode,
+  ).toBe(401);
+  const result = await app.inject({ url, headers: headers() });
+  expect(result.statusCode).toBe(200);
+  expect(result.json()).toEqual({
+    version: 1,
+    active: 0,
+    concurrency: 1,
+    queueLimit: 32,
+    submitted: 0,
+    capacityRejected: 0,
+    completed: 0,
+    partial: 0,
+    failed: 0,
+    cancelled: 0,
+    failureCodes: {},
+  });
+});

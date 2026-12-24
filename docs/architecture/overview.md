@@ -20,7 +20,7 @@ The CLI owns argument parsing, command routing, and process output. Core profile
 
 ## Longer-term components
 
-The dashboard presents stored graphs and findings, and can request an optional model interpretation. The planned Runtime Intelligence Engine would incorporate authorized runtime observations. The planned Controlled Remediation Engine would support authorized changes.
+The dashboard presents stored graphs and findings, and can request an optional model interpretation. Runtime intelligence imports authorized observations. Controlled remediation verifies a single approved Compose port change in a disposable workspace. The [product experience](product-experience.md) connects these workflows with bounded Git comparisons and private editor review.
 
 ## Trust boundary
 

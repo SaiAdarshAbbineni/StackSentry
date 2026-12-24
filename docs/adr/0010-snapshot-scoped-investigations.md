@@ -1,6 +1,6 @@
 # ADR 0010. Snapshot-scoped architecture investigations
 
-**Status** Proposed, pending project owner approval.
+**Accepted by owner on 2026-12-24, within the documented scope.**
 
 Use an optional investigation package downstream of core, with lexical retrieval and bounded graph queries against one stored snapshot. Use opaque model-facing citation handles and resolve them locally. Keep requests and provider responses transient. The model remains an interpreter of evidence, and deterministic scans continue to run without it.
 

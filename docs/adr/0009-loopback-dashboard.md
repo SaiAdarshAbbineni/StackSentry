@@ -1,6 +1,6 @@
 # ADR 0009. Same-origin local platform
 
-**Status** Proposed, pending project owner approval.
+**Accepted by owner on 2026-12-24, within the documented scope.**
 
 Serve the production dashboard and Fastify API on an IPv4 loopback address. Require the exact local Host, reject foreign browser origins, and require an operator-provisioned bearer credential for repository, scan, and event access. Use an explicit repository-root allowlist and check it again when workers claim jobs, including jobs recovered after restart. The browser uses Fetch for authenticated SSE and reloads durable status after disconnects.
 

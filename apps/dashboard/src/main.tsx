@@ -585,6 +585,7 @@ function Workspace({ token, exit }: { token: string; exit: () => void }) {
                 <label className="repository-picker">
                   Snapshot
                   <select
+                    aria-label="Snapshot"
                     value={scanId}
                     onChange={(e) => {
                       setSelected(e.target.value);
@@ -1047,7 +1048,11 @@ function Empty({ job }: { job?: Scan | undefined }) {
       <h2>{job ? "No snapshot available" : "No scan selected"}</h2>
       <p className="muted">
         {job
-          ? `The scan is ${job.status.toLowerCase()}.`
+          ? job.status === "FAILED"
+            ? "The scan failed."
+            : job.status === "CANCELLED"
+              ? "The scan was cancelled."
+              : `The scan is ${job.status.toLowerCase()}.`
           : "Select a repository and start a scan, or open an existing scan from history."}
       </p>
     </section>

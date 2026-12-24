@@ -1,6 +1,6 @@
 # ADR 0014. Additive system architecture layer
 
-**Status** Proposed, pending owner approval.
+**Accepted by owner on 2026-12-24, within the documented scope.**
 
 Keep version 1 of the detailed source graph and add an optional, independently versioned system projection to the scan and persisted snapshot. Keep new diagnostic evidence and identity within that projection. Historical scans retain their detailed graph. Compare system claims only when both stored projections are compatible and complete.
 

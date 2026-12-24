@@ -60,6 +60,11 @@ try {
   assert.match(events, /"status":"COMPLETED"/u);
   const state = await (await request(path)).json();
   assert.equal(state.status, "COMPLETED");
+  const counters = await (await request("/operations")).json();
+  assert.equal(counters.version, 1);
+  assert.equal(counters.completed, 1);
+  assert.equal(counters.active, 0);
+  assert(!JSON.stringify(counters).includes(root));
   started = performance.now();
   const graph = await (await request(path + "/graph?limit=5")).json();
   const graphMs = duration(started);

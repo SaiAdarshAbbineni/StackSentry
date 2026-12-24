@@ -1,6 +1,6 @@
 # ADR 0015. Explicit deployment contracts
 
-**Status** Proposed, pending owner approval.
+**Accepted by owner on 2026-12-24, within the documented scope.**
 
 Select one standalone Compose file through an opt-in `deployment` object in the existing root policy. Keep declared host and container ports, scoped network names and aliases, and application associations in the versioned system projection. A service binding can name one already-inventoried source module. Competing entries remain ambiguous. A verified non-root build context with a unique observed listener can yield a potential association for exploration. Build metadata alone cannot verify which executable the container starts.
 

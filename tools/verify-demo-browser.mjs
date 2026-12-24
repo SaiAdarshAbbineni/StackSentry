@@ -303,6 +303,26 @@ try {
     "Verified synthetic runtime import, comparison, findings, evidence and deletion.",
   );
 
+  if (mockMode) {
+    const meta = page.getByLabel("Session metadata");
+    if (!(await meta.isVisible()))
+      await page
+        .getByText("Create an observation session", { exact: true })
+        .click();
+    await meta.fill(
+      JSON.stringify({ ...session, expiresAt: Date.now() + 5000 }),
+    );
+    await button("Authorize and create session").click();
+    await heading("Synthetic traces · 0 requests").waitFor();
+    await page.getByText(/Observation session expired/).waitFor();
+    assert.equal(
+      await page
+        .getByLabel("Observation session", { exact: true })
+        .inputValue(),
+      "",
+    );
+    assert.equal(await page.getByLabel("Runtime evidence").count(), 0);
+  }
   await go("Architecture");
   await heading("System architecture").waitFor();
   await page

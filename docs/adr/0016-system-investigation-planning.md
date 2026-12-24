@@ -1,6 +1,6 @@
 # ADR 0016. System-scoped investigation and fix planning
 
-**Status** Proposed, pending owner approval.
+**Accepted by owner on 2026-12-24, within the documented scope.**
 
 Use the existing authorized scan and model lifecycle for system investigations. The local model can request bounded architecture counts, service ports and communication relations using the existing three-tool budget. Project only fixed types, numeric observations and opaque handles into model context. Render validated source locations locally. Job polling exposes completed tool activity while an investigation runs.
 

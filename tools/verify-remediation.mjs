@@ -332,6 +332,19 @@ try {
   assert.equal((await call(route)).state, "APPROVED");
   await call(route + "/approve", approved, 409);
   const planned = performance.now();
+  if (process.argv.includes("--interrupt-after-apply")) {
+    if (!process.send) throw Error("Use the recovery verifier");
+    const persist = store.recordRemediation.bind(store);
+    store.recordRemediation = (tx, active) => {
+      persist(tx, active);
+      if (tx.state === "APPLIED") {
+        process.send({ temp, route, digest: approved.digest });
+        // Wait here so only the parent can terminate this fixture.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
+        throw Error("Parent did not stop the recovery fixture");
+      }
+    };
+  }
   const verified = await call(route + "/apply", application);
   assert.equal(
     verified.state,

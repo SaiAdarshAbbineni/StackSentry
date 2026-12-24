@@ -1,6 +1,6 @@
 # Dashboard and developer experience
 
-React presents the existing service, snapshot and job contracts. See [ADR 0022](../adr/0022-dashboard-review.md) for proposed integration decisions and [ADR 0021](../adr/0021-developer-workflows.md) for approved local review.
+React presents the existing service, snapshot and job contracts. See [ADR 0022](../adr/0022-dashboard-review.md) for approved integration decisions and [ADR 0021](../adr/0021-developer-workflows.md) for approved local review.
 
 ## State and navigation
 

@@ -81,3 +81,17 @@ jobs:
 
       - name: Verify deployment contracts and evaluation fixtures
         run: node tools/verify-deployment.mjs
+
+      - name: Exercise storage recovery and concurrent replacement
+        run: node tools/verify-recovery.mjs
+
+      - name: Verify isolated rollback after a forced stop
+        run: node tools/verify-remediation-restart.mjs
+
+      - name: Check local Git review and editor client
+        run: node tools/verify-developer.mjs
+
+      - name: Build and smoke-test an unsigned private candidate
+        run: |
+          python tools/package-candidate.py
+          python tools/verify-candidate.py

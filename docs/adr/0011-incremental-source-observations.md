@@ -1,6 +1,6 @@
 # ADR 0011. Incremental source observations
 
-**Status** Proposed, pending project owner approval.
+**Accepted by owner on 2026-12-24, within the documented scope.**
 
 Use a bounded process-memory cache for reusable unresolved source observations. Key results on verified repository identity, path, parser and extraction semantics, and decoded-content SHA-256. Keep the default scan full. Each incremental scan rebuilds module resolution, graph, and findings using fresh discovery and configuration.
 

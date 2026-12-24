@@ -1,6 +1,6 @@
 # ADR 0002. CLI command routing
 
-**Status** Proposed, pending project owner approval.
+**Accepted by owner on 2026-12-24, within the documented scope.**
 
 ## Context
 

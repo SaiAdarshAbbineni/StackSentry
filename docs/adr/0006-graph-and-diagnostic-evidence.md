@@ -1,6 +1,6 @@
 # ADR 0006. Graph and diagnostic evidence contracts
 
-**Status** Proposed, pending project owner approval.
+**Accepted by owner on 2026-12-24, within the documented scope.**
 
 Keep an in-memory directed graph with deterministic IDs and incoming and outgoing adjacency indexes. Use bounded iterative traversals and strongly connected components for dependency queries. Distinguish structural edges, inferred targets, and observed declarations. Store evidence separately by ID and carry the references into findings.
 

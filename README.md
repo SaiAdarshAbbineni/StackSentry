@@ -8,7 +8,7 @@ A dependency graph can tell you what imports what. It takes more context to expl
 
 ![Overview showing the Compose target and application listener from the synthetic demo](docs/assets/product/after/overview.png)
 
-After a frozen install and build, run `node tools/start-demo.mjs`. Open the printed loopback address, paste the private token from its file and select **Register and scan demo**. Ctrl+C removes the temporary copy on orderly shutdown. No AI setup is required. See [local verification](docs/engineering/product-experience-execution.md) and [proposed release scope](docs/engineering/v1-release-scope.md).
+After a frozen install and build, run `node tools/start-demo.mjs`. Open the printed loopback address, paste the private token from its file and select **Register and scan demo**. Ctrl+C removes the temporary copy on orderly shutdown. No AI setup is required. See [local verification](docs/engineering/product-experience-execution.md) and [approved release scope](docs/engineering/v1-release-scope.md).
 
 ## Review changes locally
 
@@ -120,7 +120,7 @@ The [completion roadmap](docs/engineering/product-completion-roadmap.md) tracks 
 
 ## Roadmap
 
-Broader static configuration support, stronger containment, and deeper diagnostic evaluation are open engineering work. The [isolated remediation walkthrough](docs/engineering/remediation-walkthrough.md) covers a single Compose target correction with a reviewed unified diff, explicit approval, static verification and rollback. Automatic instrumentation, edits to original files and target command execution remain outside scope. StackSentry is under active development. License selection is pending.
+Broader static configuration support, stronger containment, and deeper diagnostic evaluation are open engineering work. The [isolated remediation walkthrough](docs/engineering/remediation-walkthrough.md) covers a single Compose target correction with a reviewed unified diff, explicit approval, static verification and rollback. Automatic instrumentation, edits to original files and target command execution remain outside scope. StackSentry is under active development. StackSentry’s original code is [MIT licensed](LICENSE). Third-party dependencies retain their own licenses. See the [private candidate verification guide](docs/engineering/release-checkpoint.md).
 
 ## Runtime observations
 

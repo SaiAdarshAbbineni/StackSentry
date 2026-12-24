@@ -1,6 +1,6 @@
 # ADR 0007. Local SQLite storage
 
-**Status** Proposed, pending project owner approval.
+**Accepted by owner on 2026-12-24, within the documented scope.**
 
 Use the built-in Node 22 SQLite adapter and preserve the existing Node engine constraint. Its experimental status is a compatibility risk, contained within the storage package. A native addon would add packaging work and an ORM would duplicate the migration schema.
 

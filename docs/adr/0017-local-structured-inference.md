@@ -1,6 +1,6 @@
 # ADR 0017. Local structured inference and authorized comparison
 
-**Proposed, pending owner approval.** Extends ADRs 0010, 0013 and 0016.
+**Accepted by owner on 2026-12-24, within the documented scope.** Extends ADRs 0010, 0013 and 0016.
 
 Allow a separately selected llama.cpp adapter at literal loopback /v1/chat/completions. Keep the external HTTPS and credential requirements on hosted processing. A local daemon is trusted by the operator to keep processing on the machine. Never configure a forwarding proxy as local. A hosted adapter with relaxed URL checks would lose that separation.
 

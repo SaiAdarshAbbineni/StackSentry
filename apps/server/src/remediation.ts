@@ -39,6 +39,7 @@ async function identity(path: string) {
   const info = await lstat(path, { bigint: true });
   requireState(
     info.isDirectory() &&
+      (process.platform === "win32" || (info.mode & 0o077n) === 0n) &&
       !info.isSymbolicLink() &&
       info.ino !== 0n &&
       (await realpath(path)) === path,

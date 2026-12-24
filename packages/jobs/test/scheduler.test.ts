@@ -201,3 +201,31 @@ test("a recovered queued job uses the registered native root after SQLite reopen
   expect(store.getScan(queued.id)?.status).toBe("RUNNING");
   workers[0]?.result();
 });
+
+test("reports bounded queue pressure and counts each durable outcome once", () => {
+  vi.useFakeTimers();
+  const jobs = start(1, 1);
+  const [a = "", b = "", c = ""] = repositories;
+  jobs.submit(a);
+  const second = jobs.submit(b);
+  expect(() => jobs.submit(c)).toThrow();
+  expect(jobs.metrics()).toMatchObject({
+    version: 1,
+    submitted: 2,
+    capacityRejected: 1,
+    active: 1,
+  });
+  expect(jobs.cancel(second.id)).toBe(true);
+  expect(jobs.cancel(second.id)).toBe(false);
+  workers[0]?.emit("exit", 1);
+  jobs.submit(c);
+  workers[1]?.result();
+  expect(jobs.metrics()).toMatchObject({
+    active: 0,
+    cancelled: 1,
+    failed: 1,
+    completed: 1,
+    failureCodes: { WORKER_EXIT: 1 },
+  });
+  expect(JSON.stringify(jobs.metrics())).not.toContain(root);
+});
